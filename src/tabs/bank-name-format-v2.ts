@@ -33,6 +33,7 @@ import type {
 import {
     cellVal,
     isStatementWorkbook,
+    AUTO_MATCH_SRCS,
     CASH_FLAG,
     CHEQUE_FLAG,
     DEPOSIT_FLAG,
@@ -68,6 +69,8 @@ const MISSED_IGNORED_KEY = 'bii.reconcileV2.missedIgnored';
 const MULTI_PICK_KEY = 'bii.reconcileV2.multiPick';
 /** 已對上的入帳使用者改選的回填期別（日期|金額|帳號 → 客戶代號與期別）；「清除記憶」一併清掉。 */
 const PERIOD_PICK_KEY = 'bii.reconcileV2.periodPick';
+/** 使用者標「不是這家」的入帳（日期|金額|帳號）：只取消這一筆的自動配對，末五碼對照不變；「清除記憶」一併清掉。 */
+const NOT_THIS_KEY = 'bii.reconcileV2.notThis';
 type FilterKey = 'all' | AutoReconcileStatus | SpecialKind | typeof CHEQUE_TAB | typeof MISSED_TAB;
 
 /** 銀行摘要為代收票據（含票據、支票字樣；去空白、全半形）＝存入的支票，另列「支票」分頁 */
@@ -212,6 +215,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
             帳號/備註沒有紀錄的，會用金額在還沒收款的期別裡推測客戶（可扣手續費 15/30）：只推到一個就按「✓ 正確」；推到好幾個就從「是哪一個？」挑。
             「支票」分頁（摘要含代收票據）的入帳，備註是支票號碼、不是店家：還不知道是誰就按「支票」（算已對上、不回填明細，只算這一筆，可填備註寫是誰的）；之後知道了，在「改成」填店家或從候選確認，就會照那家回填明細。備註的號碼是郵局代收流水號（同一天不同店家的支票會連號），不會拿來記憶或對應店家。支票只認金額完全相等，不扣手續費。
             「不在明細」「找不到」的入帳：自己存的現金按「現金存款」（只算這一筆）；不是月結客戶、單次付款的按「單次付款」（記住帳號，下次自動確認）；兩者都算已對上、不回填明細，可在框裡填備註。
+            依末五碼（或歷史紀錄、備註名稱）自動配到的客戶不對時，按「不是這家」：只取消這一筆的配對、改列「找不到」，再用「現金存款」「單次付款」「改成…」處理（只套用這一筆）；末五碼對照不變，同帳號以後的入帳照樣配給原本客戶。這個決定記在這台電腦，重新整理或重新上傳仍有效；按旁邊的「取消」恢復原本的配對。
             用帳號確認過的會記在這台電腦，下次自動對上；只寫「青坊」「麵包」這類共用備註的，只套用這一筆。
             明細表回填後：綠色是確定的、黃色是推測或金額不符；收款日只寫日期，淺藍底表示一次付多期或多店合併。收款日右邊會加一欄「備註」：寫「月」「扣手續費15」「2筆」「待確認」，你填的原因備註以紅字寫在同一格。
             少付／要補：你填的原因備註寫了「少付」「要補」「補N元」「下次補」，或回填後某期實收比明細少超過手續費 15，系統會在同一客戶的下一期（上→下、下→下個月上）備註欄寫紅字「9上少付64，這期要補」，催款時看得到；下一期不在已上傳的明細，就只在這列說明寫出「請記得補收」。下一期若剛好付「明細＋少付金額」，會自動對上並補上期差額。
@@ -324,6 +328,20 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
     const savePeriodPicks = () => {
         try {
             localStorage.setItem(PERIOD_PICK_KEY, JSON.stringify(periodPicks));
+        } catch {
+            // 無法寫入時只在本次有效
+        }
+    };
+    /** 標「不是這家」的入帳：重新整理或重新上傳同一份對帳單時沿用。 */
+    let notThis = new Set<string>();
+    try {
+        notThis = new Set<string>(JSON.parse(localStorage.getItem(NOT_THIS_KEY) || '[]'));
+    } catch {
+        notThis = new Set();
+    }
+    const saveNotThis = () => {
+        try {
+            localStorage.setItem(NOT_THIS_KEY, JSON.stringify([...notThis]));
         } catch {
             // 無法寫入時只在本次有效
         }
@@ -626,6 +644,10 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
             const kept = periodPicks[pickKeyOf(b)];
             if (kept) rowPeriod[i] = kept;
         });
+        const rowNotThis: Record<number, true> = {};
+        bank.forEach((b, i) => {
+            if (notThis.has(pickKeyOf(b))) rowNotThis[i] = true;
+        });
         if (bank.length === 0 || ss.length === 0) {
             lastResult = null;
             if (bankFiles.length > 0 && bank.length === 0) lastError = NO_BANK_ROWS_MSG;
@@ -667,6 +689,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                 rowPaidChoice,
                 rowMulti,
                 rowPeriod,
+                rowNotThis,
                 done: latest ? readDone(latest) : new Set(),
             });
             lastStmts = ss;
@@ -823,6 +846,9 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                                     data-multi-alt="${x.idx}" data-alt-i="${ai}">${escapeHtml(a.label)}</button>`).join('')}
                    </div>`
                 : '';
+            // 依末五碼／歷史／備註名稱自動配到客戶、還沒確認的：可按「不是這家」只取消這一筆的配對
+            const canNotThis = (x.status === 'OK' || x.status === '需確認' || x.status === '金額不符') && !x.confirmed
+                && !x.special && !x.cash && !x.guesses && x.cand.length > 0 && AUTO_MATCH_SRCS.includes(x.src);
             const canCash = (x.status === '金額不符' || x.status === '需確認') && x.custNames.length === 1 && !x.cash && !x.guesses;
             // 依金額推測的原本是「找不到」，推錯時一樣可以當現金存款 / 單次付款
             const canSpecial = (x.status === '不在明細' || x.status === '找不到' || !!x.guesses) && !x.special;
@@ -891,7 +917,12 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                           title="${x.cash ? '忘掉這個帳號的現付紀錄，恢復照期別比對'
                               : x.special === ONE_OFF_FLAG ? '忘掉這個帳號的單次付款紀錄，恢復原狀'
                               : x.special ? '恢復原狀' : '取消確認，重新比對'}">取消</button>` : ''}
+                ${x.notThis ? `<span class="reconcile-status-pill is-unpaid">不是這家</span>
+                  <button type="button" class="btn btn-secondary btn-xs" data-not-this-undo="${x.idx}"
+                          title="恢復原本自動配到的 ${escapeHtml(x.notThis.names.join('、'))}">取消</button>` : ''}
                 ${canOk ? `<button type="button" class="btn btn-secondary btn-xs" data-ok="${x.idx}">✓ 正確</button>` : ''}
+                ${canNotThis ? `<button type="button" class="btn btn-secondary btn-xs" data-not-this="${x.idx}"
+                          title="這筆不是 ${escapeHtml(x.custNames.join('、') || '這家')} 的：只取消這一筆的配對（改列找不到），末五碼對照不變，同帳號其他入帳照樣配對">不是這家</button>` : ''}
                 ${canOkMulti ? `<button type="button" class="btn btn-secondary btn-xs" data-multi-ok="${x.idx}">✓ 正確</button>` : ''}
                 ${canCash ? `<button type="button" class="btn btn-secondary btn-xs auto-recon-cash" data-cash="${x.idx}"
                           title="叫貨時直接付款，不屬於任何一期：算已對上、不回填明細，並記住這個帳號">現付（不歸期別）</button>` : ''}
@@ -1026,8 +1057,9 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
     };
 
     const saveConfirm = (entry: ReconcileEntry, m: MemoryEntry) => {
-        if (isCheque(entry.kind) || isGenericKey(entry.key)) {
+        if (isCheque(entry.kind) || isGenericKey(entry.key) || entry.notThis) {
             // 支票的備註是郵局代收流水號（每張不同），只記本次這一列，不寫記憶
+            // 標「不是這家」的入帳：只改這一筆，不能改到同帳號其他入帳的配對
             rowMemory[entry.idx] = m;
         } else {
             memory[entry.key] = {...m, at: new Date().toISOString().slice(0, 10)};
@@ -1071,11 +1103,17 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
 
     /** 取消確認：本次逐筆紀錄、這台電腦的記憶、上傳的末五碼資料（本次）一併取消，重新比對 */
     const unconfirm = (entry: ReconcileEntry) => {
+        // 標「不是這家」後只對這一筆確認的：只取消這一筆，帳號的記憶與末五碼不動（取消後回到「不是這家」找不到）
+        const rowOnly = entry.idx in rowMemory && notThis.has(pickKeyOf(entry));
         delete rowMemory[entry.idx];
         delete rowCashMode[entry.idx];
         delete rowPick[entry.idx];
         dropMulti(entry.idx);
         if (entry.special || entry.manualMulti) delete rowNotes[entry.idx];
+        if (rowOnly) {
+            rerun();
+            return;
+        }
         if (!isCheque(entry.kind) && entry.key in memory) {
             delete memory[entry.key];
             saveMemory();
@@ -1235,6 +1273,39 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
             rerun();
             return;
         }
+        const notThisBtn = el.closest<HTMLButtonElement>('[data-not-this]');
+        if (notThisBtn) {
+            const entry = byIdx(notThisBtn.dataset.notThis);
+            if (!entry) return;
+            // 只取消這一筆：本次針對這筆的選擇一併清掉，末五碼對照與這台電腦的帳號記憶都不動
+            const i = entry.idx;
+            pending = null;
+            delete rowNotes[i];
+            delete rowNotePeriods[i];
+            delete rowPaidChoice[i];
+            delete rowPick[i];
+            dropMulti(i);
+            multiOpen.delete(i);
+            delete multiDraft[i];
+            const k = pickKeyOf(entry);
+            if (k in periodPicks) {
+                delete periodPicks[k];
+                savePeriodPicks();
+            }
+            notThis.add(k);
+            saveNotThis();
+            rerun();
+            return;
+        }
+        const notThisUndo = el.closest<HTMLButtonElement>('[data-not-this-undo]');
+        if (notThisUndo) {
+            const entry = byIdx(notThisUndo.dataset.notThisUndo);
+            if (!entry) return;
+            notThis.delete(pickKeyOf(entry));
+            saveNotThis();
+            rerun();
+            return;
+        }
         const unBtn = el.closest<HTMLButtonElement>('[data-unconfirm]');
         if (unBtn) {
             const entry = byIdx(unBtn.dataset.unconfirm);
@@ -1373,6 +1444,8 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         saveMemory();
         periodPicks = {};
         savePeriodPicks();
+        notThis = new Set();
+        saveNotThis();
         rerun();
     });
 

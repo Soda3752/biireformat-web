@@ -164,7 +164,12 @@ export interface ReconcileEntry extends BankEntry {
     periodChoices?: PeriodChoice[];
     /** 系統預設回填的期別（使用者改選前）。 */
     periodDefault?: string;
+    /** 使用者標「不是這家」：原本自動配到的客戶名稱與依據；這筆改列找不到、不回填。 */
+    notThis?: { names: string[]; src: string };
 }
+
+/** 自動配對的依據（可按「不是這家」取消這一筆的配對）；已確認、金額推測不算。 */
+export const AUTO_MATCH_SRCS: ReadonlyArray<string> = ['末五碼', '末五碼(戶名)', '歷史紀錄', '備註名稱'];
 
 /** 可改選的回填期別：期別、明細金額、扣的手續費。 */
 export interface PeriodChoice {
@@ -590,6 +595,11 @@ export interface ReconcileInput {
     rowMulti?: Record<number, Array<[string, string[]]>>;
     /** 使用者改選的回填期別（以 idx 為鍵；客戶代號要與系統對到的相同才套用）。 */
     rowPeriod?: Record<number, { code: string; per: string }>;
+    /**
+     * 使用者標「不是這家」的入帳（以 idx 為鍵）：自動配到的客戶（末五碼、歷史、備註名稱）不算，改列找不到、不依金額推測；
+     * 只影響這一筆，末五碼對照不變。這筆另有本次逐筆確認（rowMemory）或帳號已確認時照確認的。
+     */
+    rowNotThis?: Record<number, true>;
     done?: Set<string>;
 }
 
@@ -758,6 +768,7 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
     const rowPaidChoice = input.rowPaidChoice ?? {};
     const rowMulti = input.rowMulti ?? {};
     const rowPeriod = input.rowPeriod ?? {};
+    const rowNotThis = input.rowNotThis ?? {};
     const done = input.done ?? new Set<string>();
     if (input.stmts.length === 0) throw new Error('沒有月結明細');
 
@@ -1150,6 +1161,16 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             }
         }
         const {c, missing, src} = candidates(b.key, idx, b.bank === POST_OFFICE_MARK);
+        if (rowNotThis[idx] && c.length && AUTO_MATCH_SRCS.includes(src)) {
+            // 不是這家：只取消這一筆的配對（cand 清空，後面補少付、漏付都不會再拿這幾家來對）
+            const nms = c.map((x) => cust[x].name);
+            results.push({
+                ...b, idx, alloc: [], fee: 0, status: '找不到', cand: [], src: '', confirmed: false, who: '', custNames: [],
+                notThis: {names: nms, src},
+                note: `已標「不是這家」（原本依${src}配到 ${nms.join('、')}）`,
+            });
+            return;
+        }
         const res: ReconcileEntry = {
             ...b, idx, alloc: [], fee: 0, status: '找不到', note: '', cand: c, src,
             confirmed: false, who: '', custNames: [],
