@@ -139,6 +139,8 @@ export interface ReconcileEntry extends BankEntry {
     guesses?: GuessPick[];
     /** 候選太多沒列出的數量。 */
     guessMore?: number;
+    /** 備註名稱配到、但金額都對不上任何期別的店名（再依金額推測時保留給使用者參考）。 */
+    memoCand?: string[];
     /** 金額只對得上明細已收過款的期別（可能是付別期）：該期與原本的實收金額、收款日。 */
     paidDup?: PaidDup[];
     /** 使用者對「已收過」的處理：pick＝照勾的期別回填；stack＝照原本對到的期別疊加。 */
@@ -871,8 +873,10 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         return t;
     };
 
+    /** 名稱完全相同（明細代號或明細客戶名稱）才算，不做模糊比對。 */
+    const exactCodeOf = (n: string): string | undefined => (cust[n] ? n : name2code[n]);
     const codesOfName = (n: string): string[] => {
-        const exact = cust[n] ? n : name2code[n];
+        const exact = exactCodeOf(n);
         return exact ? [exact] : toCodes(n);
     };
 
@@ -884,7 +888,10 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             const nms = ov.names?.length ? ov.names
                 : (name2code[ov.name] || !ov.name.includes(MULTI_SEP)) ? [ov.name]
                     : ov.name.split(MULTI_SEP).map((x) => x.trim()).filter(Boolean);
-            const t = ov.flag.includes('新客戶') ? [] : [...new Set(nms.flatMap(codesOfName))];
+            // 新客戶：記下時清單沒有這家，之後明細出現「名稱完全相同」的客戶就照明細回填；不做模糊比對
+            const t = ov.flag.includes('新客戶')
+                ? [...new Set(nms.map((n) => exactCodeOf(n.trim())).filter((x): x is string => !!x))]
+                : [...new Set(nms.flatMap(codesOfName))];
             return {c: t, missing: t.length ? [] : [ov.name], src: '已確認'};
         }
         let c: string[] = [];
@@ -1222,6 +1229,11 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
                 Object.assign(res, {alloc: [[c[0], []]], status: '金額不符'});
             } else if (c.length) {
                 Object.assign(res, {status: '需確認', note: '可能客戶：' + c.map((x) => cust[x].name).join('、') + '，金額皆對不上'});
+                // 備註名稱只是名字片段（例：「吐司」配到一堆吐司店），金額都湊不上時也依金額推測（推測不到就維持原樣）
+                if (src === '備註名稱') {
+                    res.memoCand = c.map((x) => cust[x].name);
+                    toGuess.push(res);
+                }
             } else if (missing.length && src === '已確認') {
                 const ov = rowMemory[idx] || override[b.key];
                 Object.assign(res, {status: '不在明細', note: `${missing[0]}：${ov?.flag ?? ''}`, nameHint: missing[0]});
@@ -1238,6 +1250,9 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         if (src === '已確認' && res.status === '需確認' && res.alloc.length && !res.paidDup && !res.multiAlts) res.status = 'OK';
         if (mc.length > 1 && !(cashOv && isCashFlag(cashOv.flag))) res.multiOptions = multiOptionsOf(mc, b.date);
         res.confirmed = src === '已確認';
+        // 記成新客戶的帳號，明細已出現同名客戶：照明細回填，註明原因
+        const newOv = src === '已確認' && c.length ? (rowMemory[idx] || override[b.key]) : undefined;
+        if (newOv?.flag.includes('新客戶')) res.note = '新客戶已出現在明細，照明細回填' + (res.note ? '；' + res.note : '');
         if (cashOv && isCashFlag(cashOv.flag)) {
             res.cash = 'period';
             res.note = '此帳號記為現付，這筆照月結比對' + (res.note ? '；' + res.note : '');
@@ -1289,6 +1304,7 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         gs.forEach((g) => {
             g.label = fmtAlloc([[g.code, g.run]]) + (g.fee ? `（扣手續費${g.fee}）` : '');
         });
+        const why = r.memoCand ? '備註名稱配到的店金額都對不上' : '帳號/備註沒有紀錄';
         r.status = '需確認';
         r.src = '金額推測';
         r.guesses = gs.slice(0, GUESS_LIMIT);
@@ -1296,10 +1312,10 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         if (gs.length === 1) {
             r.alloc = [[gs[0].code, gs[0].run]];
             r.fee = gs[0].fee;
-            r.note = '帳號/備註沒有紀錄，依金額推測';
+            r.note = `${why}，依金額推測`;
             gs[0].run.forEach((per) => taken.add(gs[0].code + '|' + per));
         } else {
-            r.note = `帳號/備註沒有紀錄，依金額推測有 ${gs.length} 個可能：`
+            r.note = `${why}，依金額推測有 ${gs.length} 個可能：`
                 + r.guesses.map((g) => g.label).join('、')
                 + (r.guessMore ? `…等（其他請用「改成」自己輸入）` : '');
         }

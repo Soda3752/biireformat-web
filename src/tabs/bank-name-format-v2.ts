@@ -814,7 +814,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         const shown = r.results
             .filter((x) => (filter === 'all' || x.status === filter || x.special === filter
                 || (filter === CHEQUE_TAB && isCheque(x.kind)) || (filter === MISSED_TAB && !!x.missed?.length))
-                && (!q || [x.key, x.who, x.amt, x.note, x.date, x.kind, x.bank].join(' ').includes(q)))
+                && (!q || [x.key, x.who, x.amt, x.note, x.date, x.kind, x.bank, ...(x.memoCand ?? [])].join(' ').includes(q)))
             .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || a.idx - b.idx);
         searchClear.hidden = query === '';
         const customerRows = filter === MISSED_TAB ? missedCustomerRows(r, q) : '';
@@ -903,13 +903,17 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                     </select></label></div>`
                 : '';
             const missedNote = missedLines(x, r.cust).map((m) => `<div class="auto-recon-missed">⚠ ${escapeHtml(m)}</div>`).join('');
+            // 備註名稱配到、金額都對不上而改依金額推測的：原本的備註名稱候選照樣列出來給使用者看
+            const memoCandNote = x.memoCand?.length && x.guesses
+                ? `<div class="auto-recon-sub">備註名稱配到：${escapeHtml(x.memoCand.join('、'))}（金額皆對不上）</div>`
+                : '';
             return `<tr>
               <td class="auto-recon-date">${escapeHtml(x.date.slice(5))}</td>
               <td class="col-money">${x.amt.toLocaleString()}</td>
               <td class="auto-recon-key">${escapeHtml(x.key) || '—'}<div class="auto-recon-sub">${escapeHtml(x.kind)} ${escapeHtml(x.bank)}</div></td>
               <td>${escapeHtml(x.who) || '<span class="auto-recon-sub">—</span>'}${periodPick}</td>
               <td><span class="reconcile-status-pill ${STATUS_PILL[x.status]}">${STATUS_LABEL[x.status]}</span></td>
-              <td class="auto-recon-note">${note}${missedNote}${x.src ? `<div class="auto-recon-sub">依據：${escapeHtml(x.src)}</div>` : ''}</td>
+              <td class="auto-recon-note">${note}${memoCandNote}${missedNote}${x.src ? `<div class="auto-recon-sub">依據：${escapeHtml(x.src)}</div>` : ''}</td>
               <td><div class="auto-recon-act">
                 ${missedCopyBtns(x, r)}
                 ${x.confirmed ? `<span class="reconcile-status-pill is-matched">${x.special ?? (x.cash === 'ok' || x.cash === 'warn' ? '現付' : '✓ 已確認')}</span>
