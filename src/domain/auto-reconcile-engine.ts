@@ -781,15 +781,52 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
     const stmts = input.stmts.map((x) => (x.skipLower ? {...x, data: dropLowerHalf(x.data, x.month)} : x));
     const MC = stmts[stmts.length - 1].month;
     const cust: Record<string, StmtCustomer & { alias: string[] }> = {};
-    for (const {data} of stmts) {
+    /** 各代號最新出現的期別順位（月份檔順序×2，下期+1），挑換號後的新代號用。 */
+    const lastRank: Record<string, number> = {};
+    stmts.forEach(({data}, si) => {
         for (const [code, v] of Object.entries(data)) {
             if (isNameKey(code)) continue;
             cust[code] = cust[code] || {name: v.name, p: {}, alias: []};
             Object.assign(cust[code].p, v.p);
             cust[code].name = v.name;
             cust[code].alias = [...new Set([...cust[code].alias, v.name])];
+            for (const per of Object.keys(v.p)) lastRank[code] = Math.max(lastRank[code] ?? -1, si * 2 + (per.endsWith('下') ? 1 : 0));
+        }
+    });
+    // 同一家換了店家編號（例：9 月 1028 曾先生、10 月起 3064 曾先生）：名稱相同、期別完全不重疊的代號併成同一家，
+    // 以最新的代號為準；各期仍記著自己那一列的位置，回填照原列寫。同一期兩個代號都有的（同名不同店）不併。
+    /** 被併掉的舊代號 → 併入的代號。 */
+    const mergedInto: Record<string, string> = {};
+    {
+        const byAlias: Record<string, Set<string>> = {};
+        for (const [c, v] of Object.entries(cust)) for (const a of v.alias) add(byAlias, norm(a), c);
+        const seen = new Set<string>();
+        for (const start of Object.keys(cust)) {
+            if (seen.has(start)) continue;
+            // 名稱（任一個月的名稱）相同的代號連成一群
+            const group: string[] = [];
+            const stack = [start];
+            seen.add(start);
+            while (stack.length) {
+                const c = stack.pop()!;
+                group.push(c);
+                for (const a of cust[c].alias) for (const o of byAlias[norm(a)] ?? []) if (!seen.has(o)) { seen.add(o); stack.push(o); }
+            }
+            if (group.length < 2) continue;
+            const pers = group.flatMap((c) => Object.keys(cust[c].p));
+            if (new Set(pers).size !== pers.length) continue;
+            const rep = [...group].sort((a, b) => (lastRank[b] ?? -1) - (lastRank[a] ?? -1))[0];
+            for (const c of group) {
+                if (c === rep) continue;
+                cust[rep].p = {...cust[c].p, ...cust[rep].p};
+                cust[rep].alias = [...new Set([...cust[rep].alias, ...cust[c].alias])];
+                mergedInto[c] = rep;
+                delete cust[c];
+            }
         }
     }
+    /** 舊代號（設定頁末五碼、使用者先前選的期別）換成併入後的代號。 */
+    const canon = (c: string): string => mergedInto[c] ?? c;
     // 沒有店家編號的明細列：名稱只對到一個有編號的客戶就併進去，否則保留名稱鍵自成一個客戶
     const byName: Record<string, Set<string>> = {};
     for (const [c, v] of Object.entries(cust)) for (const a of v.alias) add(byName, norm(a), c);
@@ -866,7 +903,7 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
 
     /** 設定頁末五碼：店家編號存在於明細時直接用代號；否則退回店名比對（以線別篩選）。 */
     const codesFromInfo = (info: BankInfo): string[] => {
-        const code = info.storeCode.trim();
+        const code = canon(info.storeCode.trim());
         if (code && cust[code]) return [code];
         let t = toCodes(info.customerName);
         const line = /\d/.exec(info.customerLine)?.[0];
@@ -1168,7 +1205,8 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             results.push(res);
             return;
         }
-        const pick = rowPick[idx];
+        const pick0 = rowPick[idx];
+        const pick = pick0 && {...pick0, code: canon(pick0.code)};
         if (pick && cust[pick.code] && pick.run.length && pick.run.every((x) => cust[pick.code].p[x])) {
             results.push({
                 ...b, idx, alloc: [[pick.code, pick.run]], fee: pick.fee, status: 'OK', cand: [pick.code],
@@ -1176,7 +1214,7 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             });
             return;
         }
-        const mp = rowMulti[idx];
+        const mp = rowMulti[idx]?.map(([cd, run]): [string, string[]] => [canon(cd), run]);
         if (mp?.length && mp.every(([cd, run]) => cust[cd] && run.length && run.every((x) => cust[cd].p[x]))) {
             // 手動選各店期別：每期填明細金額，差額落在最後一期；差額 0/-15/-30 當手續費，其他差額要有備註
             const shares = mp.map(([cd, run]) => run.map((x) => cust[cd].p[x].amt));
@@ -1406,7 +1444,7 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         r.periodChoices = choices;
         r.periodDefault = cur;
         const want = rowPeriod[r.idx];
-        const ch = want && want.code === code && want.per !== cur ? choices.find((x) => x.per === want.per) : undefined;
+        const ch = want && canon(want.code) === code && want.per !== cur ? choices.find((x) => x.per === want.per) : undefined;
         if (!ch) continue;
         const oldFee = r.fee;
         r.alloc = [[code, [ch.per]]];
