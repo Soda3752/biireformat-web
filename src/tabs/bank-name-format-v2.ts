@@ -76,7 +76,7 @@ type FilterKey = 'all' | AutoReconcileStatus | SpecialKind | typeof CHEQUE_TAB |
 /** 銀行摘要為代收票據（含票據、支票字樣；去空白、全半形）＝存入的支票，另列「支票」分頁 */
 const isCheque = isChequeKind;
 
-const STATUS_ORDER: ReadonlyArray<AutoReconcileStatus> = ['需確認', '金額不符', '找不到', '不在明細', 'OK'];
+const STATUS_ORDER: ReadonlyArray<AutoReconcileStatus> = ['需確認', '金額不符', '找不到', '不在明細', 'OK', '已紀錄'];
 /** 狀態分頁：「已對上」後面另列單次付款、現金存款（這些列仍算在已對上與全部裡） */
 const FILTER_ORDER: ReadonlyArray<FilterKey> = ['all', ...STATUS_ORDER, ONE_OFF_FLAG, DEPOSIT_FLAG, CHEQUE_TAB, MISSED_TAB];
 const STATUS_LABEL: Record<FilterKey, string> = {
@@ -86,6 +86,7 @@ const STATUS_LABEL: Record<FilterKey, string> = {
     金額不符: '金額不符',
     找不到: '找不到',
     不在明細: '不在明細',
+    已紀錄: '已紀錄',
     單次付款: '單次付款',
     現金存款: '現金存款',
     支票: '支票',
@@ -101,6 +102,7 @@ const STATUS_PILL: Record<AutoReconcileStatus, string> = {
     金額不符: 'is-partial',
     找不到: 'is-unpaid',
     不在明細: 'is-overpaid',
+    已紀錄: 'is-na',
 };
 
 interface BankFileEntry {
@@ -211,6 +213,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
             「需確認」的請核對：對的按「✓ 正確」；不對就在框裡輸入正確客戶（可從清單選），或選「現付店家」。
             叫貨時直接付款、不屬於任何一期的，按「現付（不歸期別）」：這筆算已對上、不回填明細，之後這個帳號的入帳都自動當現付；改回月結按「取消」。
             金額只對得上明細「已收過款」的那期時，會列為「需確認」並寫出那期的實收金額與收款日：通常是付別期，勾要回填的期別後按「✓ 回填」（可填原因備註）；真的是補付同一期就按「✓ 正確（疊加）」。
+            若那幾期的收款日就是這筆入帳的日期、實收合計也剛好等於入帳金額（重新上傳已回填過的明細），會標「已紀錄」排在最後：不用確認、不重複回填，也會記在下載的「銀行對帳結果」表，下次接續時略過。
             一個帳號對到多家店時，會試各店連續 1～4 期未收的期別合起來（可扣手續費 15/30）：只有一組對得上就自動對上；好幾組都對得上就從「是哪一組？」挑；都對不上（或想改）就按「手動選各店期別」，勾每家店付哪幾期，差額是 0、-15、-30 可直接確認，其他差額要填原因備註。確認後會記住這個帳號對應這幾家店。
             帳號/備註沒有紀錄的，會用金額在還沒收款的期別裡推測客戶（可扣手續費 15/30）：只推到一個就按「✓ 正確」；推到好幾個就從「是哪一個？」挑。
             「支票」分頁（摘要含代收票據）的入帳，備註是支票號碼、不是店家：還不知道是誰就按「支票」（算已對上、不回填明細，只算這一筆，可填備註寫是誰的）；之後知道了，在「改成」填店家或從候選確認，就會照那家回填明細。備註的號碼是郵局代收流水號（同一天不同店家的支票會連號），不會拿來記憶或對應店家。支票只認金額完全相等，不扣手續費。
@@ -758,8 +761,9 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         }
         cnt[MISSED_TAB] = (cnt[MISSED_TAB] ?? 0) + orphanMissed(r).open.length;
         const ok = cnt.OK ?? 0;
-        const pending = r.results.length - ok;
-        overallStatus.textContent = `入帳 ${r.results.length} 筆　已對上 ${ok}　待處理 ${pending}`
+        const recorded = cnt['已紀錄'] ?? 0;
+        const pending = r.results.length - ok - recorded;
+        overallStatus.textContent = `入帳 ${r.results.length} 筆　已對上 ${ok}${recorded ? `　已紀錄 ${recorded}` : ''}　待處理 ${pending}`
             + (lastStmts.length > 1 ? `（明細 ${lastStmts.map((x) => x.month).join('、')} 月）` : '');
 
         tabsEl.innerHTML = FILTER_ORDER.map((k) => {
@@ -831,11 +835,13 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         tbody.innerHTML = customerRows + shown.map((x) => {
             // 已收過、還沒選怎麼處理：改用下面的「✓ 回填」「✓ 正確（疊加）」
             const paidOpen = !!x.paidDup && !x.paidChoice;
-            const canOk = x.custNames.length === 1 && !x.confirmed && !paidOpen;
+            // 已紀錄：明細已回填過這筆，不用確認、不給其他處理按鈕
+            const isRec = x.status === '已紀錄';
+            const canOk = x.custNames.length === 1 && !x.confirmed && !paidOpen && !isRec;
             // 多家店合併自動對上的（只有一組解）：按「✓ 正確」記住這個帳號對應這幾家店
-            const canOkMulti = x.alloc.length > 1 && x.alloc.every(([, run]) => run.length) && !x.confirmed && !paidOpen && !x.multiAlts;
+            const canOkMulti = x.alloc.length > 1 && x.alloc.every(([, run]) => run.length) && !x.confirmed && !paidOpen && !x.multiAlts && !isRec;
             const multiShown = isMultiOpen(x);
-            const multiToggle = canMulti(x) && !multiShown
+            const multiToggle = canMulti(x) && !multiShown && !isRec
                 ? `<button type="button" class="btn btn-secondary btn-xs" data-multi-open="${x.idx}"
                           title="自己勾每家店各付哪幾期">${x.manualMulti ? '改選各店期別' : '手動選各店期別'}</button>`
                 : '';
@@ -853,7 +859,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
             // 依金額推測的原本是「找不到」，推錯時一樣可以當現金存款 / 單次付款
             const canSpecial = (x.status === '不在明細' || x.status === '找不到' || !!x.guesses) && !x.special;
             // 支票列：任何還沒對上的狀態都可按「支票」（不指定店家）
-            const canCheque = isCheque(x.kind) && x.status !== 'OK' && !x.special;
+            const canCheque = isCheque(x.kind) && x.status !== 'OK' && !isRec && !x.special;
             const guessPicker = x.guesses && x.guesses.length > 1
                 ? `<div class="auto-recon-period" role="group" aria-label="從推測的客戶挑一個">
                     <span class="auto-recon-sub">是哪一個？</span>
@@ -940,7 +946,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                           title="這是支票、先不指定店家：算已對上、不回填明細，只算這一筆（知道是誰再用「改成」）">支票</button>` : ''}
                 ${x.cash === 'period' ? `<button type="button" class="btn btn-secondary btn-xs" data-cash-mode="" data-cash-idx="${x.idx}">改回現付</button>` : ''}
                 ${paidAct}${guessPicker}${altPicker}${multiToggle}${memoTag}${memoInput}${periodSelect}
-                <input class="reconcile-search-input auto-recon-fix" list="auto-recon-names" placeholder="改成…" data-fix="${x.idx}">
+                ${isRec ? '' : `<input class="reconcile-search-input auto-recon-fix" list="auto-recon-names" placeholder="改成…" data-fix="${x.idx}">`}
               </div></td>
             </tr>${multiShown ? multiRow(x) : ''}${pending?.idx === x.idx ? pickRow(pending.name) : ''}`;
         }).join('');
@@ -956,7 +962,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
     const MULTI_OK_DIFFS = [0, -15, -30];
     const canMulti = (x: ReconcileEntry): boolean => (x.multiOptions?.length ?? 0) > 1 && !x.special && !x.cash;
     /** 多店候選都對不上時直接展開；其他（自動對上、已手動確認）要按「手動選各店期別」才展開 */
-    const isMultiOpen = (x: ReconcileEntry): boolean => canMulti(x)
+    const isMultiOpen = (x: ReconcileEntry): boolean => canMulti(x) && x.status !== '已紀錄'
         && (multiOpen.has(x.idx) || (x.status === '需確認' && !x.alloc.some(([, run]) => run.length) && !x.paidDup));
     /** 目前勾的期別（還沒勾過就帶入對到的期別） */
     const multiSel = (x: ReconcileEntry): Record<string, string[]> => multiDraft[x.idx]

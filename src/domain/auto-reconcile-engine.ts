@@ -42,7 +42,8 @@ export const specialOf = (flag: string): SpecialKind | undefined =>
 /** 銀行摘要為代收票據（含票據、支票字樣；去空白、全半形）＝存入的支票。 */
 export const isChequeKind = (kind: string): boolean => /票據|支票/.test(kind.normalize('NFKC').replace(/\s+/g, ''));
 
-export type AutoReconcileStatus = 'OK' | '需確認' | '金額不符' | '找不到' | '不在明細';
+/** 已紀錄＝明細上已回填過這筆入帳（各期收款日＝入帳日、實收合計＝入帳金額）：不確認、不重複回填。 */
+export type AutoReconcileStatus = 'OK' | '需確認' | '金額不符' | '找不到' | '不在明細' | '已紀錄';
 
 const COLORS: Record<AutoReconcileStatus, string> = {
     OK: 'FFE2EFDA',
@@ -50,6 +51,7 @@ const COLORS: Record<AutoReconcileStatus, string> = {
     金額不符: 'FFFFF2CC',
     找不到: 'FFF8CBAD',
     不在明細: 'FFDDEBF7',
+    已紀錄: 'FFEDEDED',
 };
 
 export interface BankEntry {
@@ -168,6 +170,8 @@ export interface ReconcileEntry extends BankEntry {
     periodDefault?: string;
     /** 使用者標「不是這家」：原本自動配到的客戶名稱與依據；這筆改列找不到、不回填。 */
     notThis?: { names: string[]; src: string };
+    /** 已紀錄：明細上已回填過這筆入帳的各期（實收金額、收款日）。 */
+    recorded?: PaidDup[];
 }
 
 /** 自動配對的依據（可按「不是這家」取消這一筆的配對）；已確認、金額推測不算。 */
@@ -1085,6 +1089,31 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             : run[0] + '~' + run[run.length - 1]}`)
         .join(' + ');
 
+    /** 已被本次「已紀錄」入帳認領的明細期別（客戶代號|期別）：同一期只能認領一次。 */
+    const recordedPers = new Set<string>();
+    /** 子集合最多列舉的期別數（同一天收款的期別通常只有幾期）。 */
+    const RECORDED_MAX = 12;
+    /**
+     * 已紀錄：候選店明細上「已收過、收款日＝入帳日、還沒被本次其他入帳認領」的期別，
+     * 有一組實收金額加總剛好＝入帳金額（不考慮手續費），就是上次已回填過的同一筆。
+     * 多組時取店數少、期數少、期別舊的。
+     */
+    function recordedHit(b: BankEntry, codes: ReadonlyArray<string>): PaidDup[] | null {
+        const dt = md(b.date);
+        const items = codes.flatMap((code) => PERIODS
+            .filter((k) => { const c = cust[code].p[k]; return !!c?.paid && c.paidDate === dt && !recordedPers.has(code + '|' + k); })
+            .map((per) => ({code, per, paid: cust[code].p[per].paid!, i: PERIODS.indexOf(per)})));
+        if (!items.length || items.length > RECORDED_MAX) return null;
+        let best: { k: number[]; pick: typeof items } | null = null;
+        for (let mask = 1; mask < 1 << items.length; mask++) {
+            const pick = items.filter((_, j) => mask & (1 << j));
+            if (pick.reduce((t, x) => t + x.paid, 0) !== b.amt) continue;
+            const k = [new Set(pick.map((x) => x.code)).size, pick.length, pick.reduce((t, x) => t + x.i, 0)];
+            if (!best || cmpArr(k, best.k) < 0) best = {k, pick};
+        }
+        return best ? best.pick.map(({code, per, paid}) => ({code, per, paid, date: dt})) : null;
+    }
+
     let skipped = 0;
     const results: ReconcileEntry[] = [];
     /** 現付列對不到明細客戶時，顯示記住的名稱 */
@@ -1178,6 +1207,31 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             });
             return;
         }
+        // 多家店合併匯款的候選店：記憶只記了其中一家時，也把末五碼設定裡同帳號的其他店算進來（記憶的那家要在設定裡）
+        let mc = c;
+        if (c.length === 1 && src === '已確認') {
+            const set = candidates(b.key, idx, b.bank === POST_OFFICE_MARK, true).c;
+            if (set.length > 1 && set.includes(c[0])) mc = set;
+        }
+        // 已紀錄：明細上已回填過這筆（重新上傳回填過的明細時），不用確認、不重複回填
+        const rec = mc.length ? recordedHit(b, mc) : null;
+        if (rec) {
+            rec.forEach((d) => recordedPers.add(d.code + '|' + d.per));
+            const alloc: Array<[string, string[]]> = [];
+            for (const d of [...rec].sort((x, y) => PERIODS.indexOf(x.per) - PERIODS.indexOf(y.per))) {
+                const a = alloc.find(([cd]) => cd === d.code);
+                if (a) a[1].push(d.per);
+                else alloc.push([d.code, [d.per]]);
+            }
+            const multiStore = alloc.length > 1;
+            const ordered = alloc.flatMap(([cd, run]) => run.map((per) => rec.find((d) => d.code === cd && d.per === per)!));
+            results.push({
+                ...b, idx, alloc, fee: 0, status: '已紀錄', cand: mc, src, confirmed: src === '已確認', who: '', custNames: [],
+                recorded: ordered,
+                note: `明細已回填過（${ordered.map((d) => `${multiStore ? cust[d.code].name + ' ' : ''}${d.per} 實收 ${d.paid.toLocaleString()}`).join('、')}，收款日 ${md(b.date)}）`,
+            });
+            return;
+        }
         const res: ReconcileEntry = {
             ...b, idx, alloc: [], fee: 0, status: '找不到', note: '', cand: c, src,
             confirmed: false, who: '', custNames: [],
@@ -1187,12 +1241,6 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             ? r.alloc.flatMap(([cd, run]) => run.map((per) => cd + '|' + per)) : []));
         const hits = c.map((x) => ({x, r: classify(b.amt, x, b.date, busy, fees)}))
             .filter((h): h is { x: string; r: ClassHit } => h.r !== null);
-        // 多家店合併匯款的候選店：記憶只記了其中一家時，也把末五碼設定裡同帳號的其他店算進來（記憶的那家要在設定裡）
-        let mc = c;
-        if (c.length === 1 && src === '已確認') {
-            const set = candidates(b.key, idx, b.bank === POST_OFFICE_MARK, true).c;
-            if (set.length > 1 && set.includes(c[0])) mc = set;
-        }
         // 單店只對得上「已收過」的期別時，先看看多家店合併有沒有乾淨（都還沒收）的組合，有就採用
         const early = mc.length > 1 && hits.every((h) => h.r.stale.length) ? combo(b.amt, mc, b.date, chq ? [0] : COMBO_FEES, busy) : [];
         if (hits.length && !early.length) {
@@ -1508,7 +1556,7 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         }
         // 下一期這位客戶這次也有入帳：提醒這期應收＝明細＋少付
         for (const r of results) {
-            if (r.special || r.cash || sf.idxs.includes(r.idx) || r.autoMemo) continue;
+            if (r.special || r.cash || sf.idxs.includes(r.idx) || r.autoMemo || r.status === '已紀錄') continue;
             const hit = r.alloc.some(([c, run]) => c === sf.code && (run.includes(sf.nextPer) || (!run.length && r.status === '金額不符')));
             if (hit) addNote(r, `上期少付 ${n}，這期應收＝明細＋${n}`);
         }
@@ -1969,7 +2017,7 @@ export function writeBack(wbs: Record<number, ExcelJS.Workbook>, latestMonth: nu
         });
         ws.views = [{state: 'frozen', ySplit: 1}];
     }
-    const order: Record<AutoReconcileStatus, number> = {找不到: 0, 需確認: 1, 金額不符: 2, 不在明細: 3, OK: 4};
+    const order: Record<AutoReconcileStatus, number> = {找不到: 0, 需確認: 1, 金額不符: 2, 不在明細: 3, OK: 4, 已紀錄: 5};
     const sorted = [...results].sort((a, b) => (order[a.status] - order[b.status]) || cmpDate(a.date, b.date));
     for (const r of sorted) {
         const row = ws.addRow([r.date, r.kind, r.amt, r.bank, r.key, r.who, r.special ?? r.status, r.src, [r.note, ...missedLines(r, cust).map((x) => `漏付：${x}`)].filter(Boolean).join('；'), r.confirmed ? '✓' : '']);
