@@ -12,6 +12,12 @@
  *      - 空白列分隔
  *  4) 結尾總統計表：標題行（合併 4 欄）+ 每店家行（合併 4 欄）+ 總計行（合併 4 欄）
  *
+ * 數量／合計／客戶總計／總統計表都寫成 Excel 公式（附快取結果），
+ * 使用者改了某天的數量後會自動重算：
+ *   數量 = SUM(該列日期欄)（有跨月訂單時再 + 跨月的量）、合計 = 數量 × 單價、
+ *   客戶總計 = ROUND(SUM(該客戶合計欄), 0)、
+ *   總統計表每店家 = 參照該客戶總計格、總計 = SUM(各店家)。
+ *
  * 列印設定：A4、橫向、fitToPage、fitWidth=1
  * 檔名：`${month}月_(上半|下半)_代送費.xlsx`（dateRange 含 18 → 下半）
  */
@@ -79,13 +85,14 @@ export class DeliveryFeeWriter {
 
     // 輸出每位客戶（排除 EXCLUDE_LIST）
     const customers = this.bill.customerModels.filter((c) => !EXCLUDE_LIST.includes(c.code));
+    const totalAddrs: string[] = [];
     for (const customer of customers) {
-      this.writeCustomer(ws, customer);
+      totalAddrs.push(this.writeCustomer(ws, customer));
       ws.addRow([]); // 客戶分隔
     }
 
     // 結尾總統計表
-    this.writeTotalStatistics(ws, customers);
+    this.writeTotalStatistics(ws, customers, totalAddrs);
 
     return {
       filename: this.getFilename(),
@@ -110,7 +117,8 @@ export class DeliveryFeeWriter {
   /* ------------------------------------------------------------
      單客戶區塊
      ------------------------------------------------------------ */
-  private writeCustomer(ws: ExcelJS.Worksheet, customer: CustomerModel): void {
+  /** 回傳該客戶「總計」金額儲存格位址，供總統計表參照。 */
+  private writeCustomer(ws: ExcelJS.Worksheet, customer: CustomerModel): string {
     createSingleLineCustInfo(
       ws,
       customer,
@@ -119,12 +127,19 @@ export class DeliveryFeeWriter {
       this.halfMonthMaxRow
     );
     createDateRangeRow(ws, this.bill.billDateInfo.dateRange);
-    this.writeProductRows(ws, customer);
-    this.writeCustomerTotalRow(ws, customer);
+    const productRows = this.writeProductRows(ws, customer);
+    return this.writeCustomerTotalRow(ws, customer, productRows);
   }
 
-  /** 商品列：依 SortingList 排序，每列輸出代送費明細。 */
-  private writeProductRows(ws: ExcelJS.Worksheet, customer: CustomerModel): void {
+  /**
+   * 商品列：依 SortingList 排序，每列輸出代送費明細。
+   * 數量 = SUM(日期欄)、合計 = 數量 × 單價，皆為公式。
+   * 回傳商品列的起訖列號（無商品時 null）。
+   */
+  private writeProductRows(
+    ws: ExcelJS.Worksheet,
+    customer: CustomerModel
+  ): { firstRow: number; lastRow: number } | null {
     const cellStyle = buildStyle({
       font: { name: KAI_FONT, size: poiFontSize(FONT_SIZE_POI) },
       border: true,
@@ -135,6 +150,12 @@ export class DeliveryFeeWriter {
     const sorted = [...customer.productList].sort(
       (a, b) => getItemIndex(a.name) - getItemIndex(b.name)
     );
+
+    const qtyCol = dateRange.length + 2;
+    const priceCol = qtyCol + 1;
+    const totalCol = qtyCol + 2;
+    let firstRow = 0;
+    let lastRow = 0;
 
     for (const product of sorted) {
       const deliveryFee = getDeliveryFee(product.name) ?? 0;
@@ -150,14 +171,41 @@ export class DeliveryFeeWriter {
 
       const row = writeMixedRow(ws, cells, cellStyle);
       setRowHeightPoi(row, ROW_HEIGHT_POI);
+
+      const firstDay = row.getCell(2).address;
+      const lastDay = row.getCell(qtyCol - 1).address;
+      // 跨月訂單（如上個月 11/30 的量）不在本期任何日期格，但原本就算進數量：
+      // 以常數補在公式後（=SUM(...)+20），金額不變，改日期格仍會自動重算。
+      const shownSum = cells
+        .slice(1, 1 + dateRange.length)
+        .reduce((sum, [v]) => sum + (typeof v === 'number' ? v : 0), 0);
+      const offset = totalCount - shownSum;
+      const offsetText = offset === 0 ? '' : offset > 0 ? `+${offset}` : `${offset}`;
+      row.getCell(qtyCol).value = {
+        formula: `SUM(${firstDay}:${lastDay})${offsetText}`,
+        result: totalCount,
+      };
+      row.getCell(totalCol).value = {
+        formula: `${row.getCell(qtyCol).address}*${row.getCell(priceCol).address}`,
+        result: totalPrice,
+      };
+
+      if (firstRow === 0) firstRow = row.number;
+      lastRow = row.number;
     }
+    return firstRow > 0 ? { firstRow, lastRow } : null;
   }
 
   /**
    * 客戶代送費總計列：右側兩格「總計 / 金額」，前面留 (max - 1) 個空白。
    * 對應 `createDeliveryFeeTotalRow`。
+   * 金額 = ROUND(SUM(該客戶合計欄), 0)（與原本 Math.round 一致）；回傳金額格位址。
    */
-  private writeCustomerTotalRow(ws: ExcelJS.Worksheet, customer: CustomerModel): void {
+  private writeCustomerTotalRow(
+    ws: ExcelJS.Worksheet,
+    customer: CustomerModel,
+    productRows: { firstRow: number; lastRow: number } | null
+  ): string {
     const borderStyle = buildStyle({
       font: { name: KAI_FONT, size: poiFontSize(FONT_SIZE_POI) },
       border: true,
@@ -179,6 +227,16 @@ export class DeliveryFeeWriter {
 
     const row = writeMixedRow(ws, cells, borderStyle);
     setRowHeightPoi(row, ROW_HEIGHT_POI);
+
+    const totalCell = row.getCell(this.halfMonthMaxRow + 1);
+    if (productRows) {
+      const col = totalCell.address.replace(/\d+$/, '');
+      totalCell.value = {
+        formula: `ROUND(SUM(${col}${productRows.firstRow}:${col}${productRows.lastRow}),0)`,
+        result: total,
+      };
+    }
+    return totalCell.address;
   }
 
   /* ------------------------------------------------------------
@@ -186,7 +244,8 @@ export class DeliveryFeeWriter {
      ------------------------------------------------------------ */
   private writeTotalStatistics(
     ws: ExcelJS.Worksheet,
-    customers: ReadonlyArray<CustomerModel>
+    customers: ReadonlyArray<CustomerModel>,
+    totalAddrs: ReadonlyArray<string>
   ): void {
     const borderStyle = buildStyle({
       font: { name: KAI_FONT, size: poiFontSize(FONT_SIZE_POI) },
@@ -224,11 +283,18 @@ export class DeliveryFeeWriter {
       ),
     }));
 
-    for (const { name, total } of customerTotals) {
+    const valueCol = max + 1;
+    let firstStoreRow = 0;
+    let lastStoreRow = 0;
+    customerTotals.forEach(({ name, total }, i) => {
       this.writeStatisticsRow(ws, name, total, leftPadCount, borderStyle, emptyStyle, false);
       const rowIndex = ws.lastRow!.number;
       mergeRange(ws, rowIndex, mergeStartCol, rowIndex, mergeEndCol);
-    }
+      // 參照該客戶區塊的總計格，改了區塊內數量會一路連動
+      ws.getRow(rowIndex).getCell(valueCol).value = { formula: totalAddrs[i]!, result: total };
+      if (firstStoreRow === 0) firstStoreRow = rowIndex;
+      lastStoreRow = rowIndex;
+    });
 
     // 總計行
     const grandTotal = customerTotals.reduce((sum, it) => sum + it.total, 0);
@@ -236,6 +302,11 @@ export class DeliveryFeeWriter {
     {
       const rowIndex = ws.lastRow!.number;
       mergeRange(ws, rowIndex, mergeStartCol, rowIndex, mergeEndCol);
+      if (firstStoreRow > 0) {
+        const cell = ws.getRow(rowIndex).getCell(valueCol);
+        const col = cell.address.replace(/\d+$/, '');
+        cell.value = { formula: `SUM(${col}${firstStoreRow}:${col}${lastStoreRow})`, result: grandTotal };
+      }
     }
   }
 
