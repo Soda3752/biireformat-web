@@ -1040,6 +1040,33 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         return best ? (best as { hit: ClassHit }).hit : null;
     }
 
+    /** 期別所在月份不晚於入帳月份（例：11/23 可算 11下，不能算 12上）。 */
+    const inPayMonth = (per: string, date: string): boolean => {
+        const c = closeOf(per, date);
+        const d = toDate(date);
+        return c.getFullYear() * 12 + c.getMonth() <= d.getFullYear() * 12 + d.getMonth();
+    };
+    /**
+     * 提前付款：結帳日前先付當期（例：11/23 付 10下+11上+11下）。只在原本規則湊不出來時用：
+     * 組合裡至少一期結帳日還沒到、但都在入帳月份（含）以前；各期都未收、明細有金額；
+     * 加總與入帳金額完全相等（不扣手續費、不補尾款）。early＝結帳日還沒到的期別。
+     */
+    function classifyEarly(amt: number, code: string, date: string, busy?: ReadonlySet<string>): (ClassHit & { early: string[] }) | null {
+        if (!date) return null;
+        const p = cust[code].p;
+        let best: { k: number[]; hit: ClassHit & { early: string[] } } | null = null;
+        for (const run of RUNS) {
+            if (!run.every((x) => p[x] && p[x].amt > 0 && !p[x].paid)) continue;
+            const last = run[run.length - 1];
+            if (avail(last, date) || !inPayMonth(last, date)) continue;
+            if (run.reduce((t, x) => t + p[x].amt, 0) !== amt) continue;
+            const k = [run.some((x) => busy?.has(code + '|' + x)) ? 1 : 0, pref(run)];
+            if (best && cmpArr(k, best.k) >= 0) continue;
+            best = {k, hit: {run, fee: 0, stale: [], early: run.filter((x) => !avail(x, date))}};
+        }
+        return best ? best.hit : null;
+    }
+
     /** 某店可回填的未收期別（已收過的不算；付款日早於結帳日的期別也不算）。 */
     const openPers = (code: string, date: string): string[] =>
         PERIODS.filter((k) => cust[code].p[k] && !cust[code].p[k].paid && avail(k, date));
@@ -1301,7 +1328,18 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             }
         } else {
             const cms = early.length ? early : mc.length > 1 ? combo(b.amt, mc, b.date, chq ? [0] : COMBO_FEES, busy) : [];
-            if (cms.length) {
+            // 原本規則湊不出來：已知客戶結帳日前提早付當期、金額完全相等的，照一般對上回填
+            const pre = cms.length ? [] : c.map((x) => ({x, r: classifyEarly(b.amt, x, b.date, busy)}))
+                .filter((h): h is { x: string; r: ClassHit & { early: string[] } } => h.r !== null)
+                .sort((a, b2) => pref(a.r.run) - pref(b2.r.run));
+            if (pre.length) {
+                const h = pre[0];
+                res.alloc = [[h.x, h.r.run]];
+                res.fee = 0;
+                res.status = (pre.length === 1 || c.length === 1) ? 'OK' : '需確認';
+                res.note = `提前付款（${h.r.early.join('、')} 結帳日前付）`;
+                if (pre.length > 1) res.note += '；其他可能：' + pre.slice(1).map((h2) => cust[h2.x].name).join('、');
+            } else if (cms.length) {
                 Object.assign(res, {alloc: cms[0].alloc, fee: cms[0].fee, status: 'OK', note: '多家店合併匯款', cand: mc});
                 if (cms.length > 1) {
                     // 不同期別組合都對得上：列為需確認，讓使用者挑
