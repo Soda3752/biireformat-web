@@ -17,6 +17,8 @@ const STORAGE_KEYS = {
     customerOrderBill: 'bii.settings.customerOrder.bill.csv',
     customerOrderOverview: 'bii.settings.customerOrder.overview.csv',
     defaultExcludedCustomers: 'bii.settings.defaultExcludedCustomers.csv',
+    orderSkipBill: 'bii.settings.customerOrderSkip.bill.csv',
+    orderSkipOverview: 'bii.settings.customerOrderSkip.overview.csv',
 } as const;
 
 /** 舊版單一 customerOrder key，僅供 customer-order-loader 做一次性遷移使用。 */
@@ -122,6 +124,20 @@ export const localSettings = {
     clearDefaultExcludedCustomers(): void {
         removeKey('defaultExcludedCustomers');
     },
+
+    /** 讀到新店家時選了「不加入順序」的客戶（帳單客戶／明細客戶各一份，客戶代碼／客戶名稱 CSV）。 */
+    getOrderSkipBill(): string | null {
+        return readKey('orderSkipBill');
+    },
+    setOrderSkipBill(csv: string): void {
+        writeKey('orderSkipBill', csv);
+    },
+    getOrderSkipOverview(): string | null {
+        return readKey('orderSkipOverview');
+    },
+    setOrderSkipOverview(csv: string): void {
+        writeKey('orderSkipOverview', csv);
+    },
 };
 
 // ============================================================================
@@ -146,6 +162,8 @@ export interface SettingsExportPayload {
     customerOrderBill: string | null;
     customerOrderOverview: string | null;
     defaultExcludedCustomers: string | null;
+    orderSkipBill: string | null;
+    orderSkipOverview: string | null;
     sfShippingSettings: string | null;
     sfFavoriteReceivers: string | null;
 }
@@ -157,6 +175,8 @@ const EXPORT_KEYS: ReadonlyArray<Exclude<keyof SettingsExportPayload, 'version' 
     'customerOrderBill',
     'customerOrderOverview',
     'defaultExcludedCustomers',
+    'orderSkipBill',
+    'orderSkipOverview',
     'sfShippingSettings',
     'sfFavoriteReceivers',
 ];
@@ -195,6 +215,8 @@ export function exportAllSettings(): SettingsExportPayload {
         customerOrderBill: readKey('customerOrderBill'),
         customerOrderOverview: readKey('customerOrderOverview'),
         defaultExcludedCustomers: readKey('defaultExcludedCustomers'),
+        orderSkipBill: readKey('orderSkipBill'),
+        orderSkipOverview: readKey('orderSkipOverview'),
         sfShippingSettings: readRawKey(SF_SHIPPING_SETTINGS_KEY),
         sfFavoriteReceivers: readRawKey(SF_FAVORITE_RECEIVERS_KEY),
     };
@@ -226,6 +248,8 @@ export function parseSettingsExportPayload(raw: unknown): SettingsExportPayload 
         customerOrderBill: null,
         customerOrderOverview: null,
         defaultExcludedCustomers: null,
+        orderSkipBill: null,
+        orderSkipOverview: null,
         sfShippingSettings: null,
         sfFavoriteReceivers: null,
     };
@@ -269,6 +293,8 @@ export function summarizeImportPayload(payload: SettingsExportPayload): {
         customerOrderBill: '帳單客戶排序',
         customerOrderOverview: '明細客戶排序',
         defaultExcludedCustomers: '預設排除店家',
+        orderSkipBill: '帳單客戶不加入順序',
+        orderSkipOverview: '明細客戶不加入順序',
         sfShippingSettings: '順豐託運單設定',
         sfFavoriteReceivers: '收件人最愛',
     };

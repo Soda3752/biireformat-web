@@ -17,6 +17,7 @@ import {showToast} from '@/ui/toast';
 
 import {processBillFile} from '@/domain/process-bill';
 import {getCustomerOrderBill} from '@/domain/customer-order-loader';
+import {createNewCustomerPicker} from '@/ui/new-customer-picker';
 import {localSettings} from '@/infra/local-settings-store';
 import {BillWriter} from '@/writers/bill-writer';
 import {getCashCustomer, getHalfMonthlyCustomer, getMonthlyCustomer,} from '@/writers/sheet-extension';
@@ -54,6 +55,7 @@ export function renderBillReformatPanel(tab: TabDefinition): HTMLElement {
       <div class="card-section">
         <div class="card-section-label">檔案上傳</div>
         <div id="bill-dropzones"></div>
+        <div id="bill-new-customers" style="margin-top:var(--space-3)"></div>
       </div>
 
       <div class="card-section" id="bill-stats-section" hidden>
@@ -128,6 +130,7 @@ export function renderBillReformatPanel(tab: TabDefinition): HTMLElement {
         state.billFileName = file.name;
         resetDateShift();
         billDz.setStatus('loaded', `${file.name}（${bill.customerModels.length} 位客戶）`);
+        newCustomers.refresh();
         renderStats();
         refreshDateShiftHint();
         refreshButton();
@@ -135,6 +138,7 @@ export function renderBillReformatPanel(tab: TabDefinition): HTMLElement {
         state.bill = null;
         state.billFileName = null;
         resetDateShift();
+        newCustomers.refresh();
         billDz.setStatus('error', err instanceof Error ? err.message : '解析失敗');
         renderStats();
         refreshDateShiftHint();
@@ -145,6 +149,13 @@ export function renderBillReformatPanel(tab: TabDefinition): HTMLElement {
   });
 
   dropzonesHost.appendChild(billDz.element);
+
+  /* ------ 新店家：勾選要加進帳單客戶排序的 ------ */
+  const newCustomers = createNewCustomerPicker({
+    variant: 'bill',
+    getCustomers: () => state.bill?.customerModels ?? [],
+  });
+  panel.querySelector<HTMLElement>('#bill-new-customers')!.appendChild(newCustomers.element);
 
   /* ------ Toggle ------ */
   fullMonthToggle.addEventListener('change', () => {

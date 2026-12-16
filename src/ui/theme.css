@@ -1573,6 +1573,11 @@ p {
     font-size: var(--font-size-sm);
 }
 
+/* 有 hidden 屬性就完全不出現（避免空的黃框）*/
+.notice-banner[hidden] {
+    display: none !important;
+}
+
 .notice-banner-link {
     color: var(--color-primary);
     text-decoration: underline;

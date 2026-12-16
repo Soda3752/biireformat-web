@@ -15,6 +15,7 @@ import {showToast} from '@/ui/toast';
 
 import {processBillFile} from '@/domain/process-bill';
 import {getCustomerOrderOverview} from '@/domain/customer-order-loader';
+import {createNewCustomerPicker} from '@/ui/new-customer-picker';
 import {localSettings} from '@/infra/local-settings-store';
 import {OverViewWriter} from '@/writers/overview-writer';
 import {getCashCustomer, getMonthlyCustomer} from '@/writers/sheet-extension';
@@ -46,6 +47,7 @@ export function renderBillOverviewPanel(tab: TabDefinition): HTMLElement {
       <div class="card-section">
         <div class="card-section-label">檔案上傳</div>
         <div id="overview-dropzones"></div>
+        <div id="overview-new-customers" style="margin-top:var(--space-3)"></div>
       </div>
 
       <div class="card-section" id="overview-stats-section" hidden>
@@ -87,11 +89,13 @@ export function renderBillOverviewPanel(tab: TabDefinition): HTMLElement {
         state.bill = bill;
         state.billFileName = file.name;
         billDz.setStatus('loaded', `${file.name}（${bill.customerModels.length} 位客戶）`);
+        newCustomers.refresh();
         renderStats();
         refreshButton();
       } catch (err) {
         state.bill = null;
         state.billFileName = null;
+        newCustomers.refresh();
         billDz.setStatus('error', err instanceof Error ? err.message : '解析失敗');
         renderStats();
         refreshButton();
@@ -101,6 +105,14 @@ export function renderBillOverviewPanel(tab: TabDefinition): HTMLElement {
   });
 
   dropzonesHost.appendChild(billDz.element);
+
+    /* ------ 新店家：勾選要加進明細客戶排序的 ------ */
+    const newCustomers = createNewCustomerPicker({
+        variant: 'overview',
+        getCustomers: () => state.bill?.customerModels ?? [],
+        onApplied: () => refreshBanner(),
+    });
+    panel.querySelector<HTMLElement>('#overview-new-customers')!.appendChild(newCustomers.element);
 
   processBtn.addEventListener('click', async () => {
     if (!state.bill || state.isProcessing) return;

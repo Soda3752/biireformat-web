@@ -31,6 +31,10 @@ import {
 } from '@/domain/bank-info-loader';
 import {
     collectCustomerEntries,
+    CUSTOMER_ORDER_CHANGED_EVENT,
+    getOrderSkip,
+    ORDER_SKIP_CHANGED_EVENT,
+    removeOrderSkip,
     CUSTOMER_ORDER_HEADER,
     type CustomerOrderEntry,
     invalidateCustomerOrderBill,
@@ -249,8 +253,8 @@ export function renderSettingsPanel(tab: TabDefinition): HTMLElement {
         <div class="settings-table-wrap" data-role="daily-table-wrap"></div>
       </section>
 
-      ${customerPaneHtml('bill-customer', '帳單客戶排序')}
-      ${customerPaneHtml('overview-customer', '明細客戶排序')}
+      ${customerPaneHtml('bill-customer', '帳單客戶排序', orderSkipHtml('bill'))}
+      ${customerPaneHtml('overview-customer', '明細客戶排序', orderSkipHtml('overview'))}
 
       <section class="settings-pane" data-pane="lastfive" role="tabpanel" hidden>
         <div class="settings-toolbar">
@@ -318,6 +322,8 @@ export function renderSettingsPanel(tab: TabDefinition): HTMLElement {
     bindDailyPane(panel);
     bindCustomerOrderPane(panel, 'bill');
     bindCustomerOrderPane(panel, 'overview');
+    bindOrderSkipList(panel, 'bill');
+    bindOrderSkipList(panel, 'overview');
     bindLastFivePane(panel);
     bindDefaultExcludedPane(panel);
     bindSidebarPane(panel);
@@ -1110,9 +1116,10 @@ const CUSTOMER_VARIANTS: Record<CustomerVariant, CustomerVariantBindings> = {
     },
 };
 
-function customerPaneHtml(paneId: string, _label: string): string {
+function customerPaneHtml(paneId: string, _label: string, extraHtml = ''): string {
     return `
       <section class="settings-pane" data-pane="${paneId}" role="tabpanel" hidden>
+        ${extraHtml}
         <div class="settings-toolbar">
           <div class="settings-toolbar-info" data-role="${paneId}-status">載入中…</div>
           <div class="settings-toolbar-actions">
@@ -1134,6 +1141,55 @@ function customerPaneHtml(paneId: string, _label: string): string {
         ${searchBarHtml(paneId, '搜尋客戶代碼／客戶名稱...', true)}
         <div class="settings-table-wrap" data-role="${paneId}-table-wrap"></div>
       </section>`;
+}
+
+// ============================================================================
+// 讀到新店家時選了「不加入順序」的客戶（帳單客戶、明細客戶各一份，放在各自分頁上方）
+// ============================================================================
+
+const ORDER_SKIP_TEXT: Record<CustomerVariant, {page: string; order: string}> = {
+    bill: {page: '帳單', order: '帳單客戶排序'},
+    overview: {page: '明細', order: '明細客戶排序'},
+};
+
+function orderSkipHtml(variant: CustomerVariant): string {
+    const t = ORDER_SKIP_TEXT[variant];
+    return `
+        <div class="settings-pane-hint" data-role="order-skip-${variant}">
+          <strong>不加入順序的店家</strong>（<span data-role="order-skip-${variant}-count">0</span> 家）：
+          ${t.page}分頁讀到${t.order}裡沒有的新店家時，沒勾選就按「加進順序」的會記在這裡，以後讀到不再列出（輸出時排在最後）。
+          按「恢復」就移出名單，下次讀到帳單又會列出來讓你勾選。
+          <ul class="settings-import-list" data-role="order-skip-${variant}-list" style="margin-top:var(--space-2);max-height:14em;overflow:auto"></ul>
+        </div>`;
+}
+
+function bindOrderSkipList(panel: HTMLElement, variant: CustomerVariant): void {
+    const list = panel.querySelector<HTMLElement>(`[data-role="order-skip-${variant}-list"]`)!;
+    const count = panel.querySelector<HTMLElement>(`[data-role="order-skip-${variant}-count"]`)!;
+    const render = () => {
+        const entries = getOrderSkip(variant);
+        count.textContent = String(entries.length);
+        list.innerHTML = entries.length
+            ? entries.map((e) => `
+              <li class="settings-import-row" data-code="${escapeHtml(e.code)}">
+                <span class="settings-import-row-label">${escapeHtml(`${e.code} ${e.name}`)}</span>
+                <button type="button" class="btn btn-secondary btn-sm" data-role="order-skip-restore"
+                  aria-label="${escapeHtml(`恢復 ${e.code} ${e.name}`)}">恢復</button>
+              </li>`).join('')
+            : '<li class="settings-import-row"><span class="settings-import-row-count">目前沒有</span></li>';
+    };
+    list.addEventListener('click', (e) => {
+        const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-role="order-skip-restore"]');
+        const code = btn?.closest<HTMLElement>('li[data-code]')?.dataset.code;
+        if (!code) return;
+        removeOrderSkip(variant, [code]);
+        showToast({variant: 'success', title: '已恢復',
+            message: `${code} 下次在${ORDER_SKIP_TEXT[variant].page}分頁讀到帳單時，會再列出來讓你勾選要不要加進順序`});
+    });
+    window.addEventListener(ORDER_SKIP_CHANGED_EVENT, (e) => {
+        if ((e as CustomEvent<{variant: CustomerVariant}>).detail?.variant === variant) render();
+    });
+    render();
 }
 
 function bindCustomerOrderPane(panel: HTMLElement, variant: CustomerVariant): void {
@@ -1207,6 +1263,13 @@ function bindCustomerOrderPane(panel: HTMLElement, variant: CustomerVariant): vo
     };
 
     renderTable();
+
+    // 別的分頁改了這份排序（例如帳單／明細分頁勾選新店家按「加進順序」）：重讀，免得之後在這裡編輯把它蓋掉
+    window.addEventListener(CUSTOMER_ORDER_CHANGED_EVENT, (e) => {
+        if ((e as CustomEvent<{variant: CustomerVariant}>).detail?.variant !== variant) return;
+        entries = loadCustomerEntries(cfg);
+        renderTable();
+    });
 
     addBtn.addEventListener('click', () => {
         const entry = {code: '', name: ''};
