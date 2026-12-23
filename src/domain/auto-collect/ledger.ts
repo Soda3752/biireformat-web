@@ -836,7 +836,7 @@ export function compute(history: History, marks: Marks = emptyMarks(), legacy: L
         }
     }
 
-    // 手動加的欠款：掛在名單上（記住的月份裡出現過）的客人；被已結清標記帶走的歸到已結清區
+    // 手動加的欠款：掛在名單上（記住的月份裡出現過）的客人；被已結清標記帶走的歸到 settled
     for (const d of marks.manual_debts) {
         const c = [...custs.values()].find((x) => (x.code || x.name) === d.customer);
         if (!c) continue;

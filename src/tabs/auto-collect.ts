@@ -61,6 +61,8 @@ const esc = (v: unknown): string =>
     String(v ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]!));
 const when = (iso: string | undefined): string => esc(String(iso ?? '').replace('T', ' ').slice(0, 16));
 const custId = (c: {code: string; name: string}): string => `${c.code}|${c.name}`;
+/** 「復原」提示顯示幾秒；已結清過了這段時間就沒有入口可以改回來。 */
+const UNDO_SECONDS = 9;
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as Record<DebtGroup, string>;
 
 export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
@@ -115,14 +117,6 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
           <tbody data-role="tbody"></tbody>
         </table>
       </div>
-    </div>
-
-    <div class="card" data-role="settled-card">
-      <header class="card-header">
-        <button type="button" class="ac-fold-btn ac-fold-card" data-role="settled-fold" data-fold="table:settled"></button>
-        <p class="card-subtitle">這裡的欠款不算進上面的總數、也不會出現在下載的檔案和訊息裡。按「取消」就會恢復。</p>
-      </header>
-      <div data-role="settled"></div>
     </div>
 
     <div class="card">
@@ -205,7 +199,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         }
     };
 
-    // ---------- 復原提示（固定在畫面上方，約 9 秒後消失）
+    // ---------- 復原提示（固定在畫面上方，UNDO_SECONDS 秒後消失）
 
     const undoHost = document.createElement('div');
     undoHost.className = 'ac-undo-host';
@@ -220,7 +214,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         const bar = document.createElement('div');
         bar.className = 'ac-undo';
         bar.innerHTML = `<span>${esc(text)}</span><button type="button" class="ac-undo-btn">復原</button>`;
-        const timer = setTimeout(() => bar.remove(), 9000);
+        const timer = setTimeout(() => bar.remove(), UNDO_SECONDS * 1000);
         bar.querySelector('button')!.addEventListener('click', () => {
             clearTimeout(timer);
             bar.remove();
@@ -414,11 +408,6 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
             }
             return;
         }
-        const undo = t.closest<HTMLButtonElement>('[data-unsettle]');
-        if (undo) {
-            if (persistMarks(unsettle(marks, undo.dataset.unsettle!))) render();
-            return;
-        }
         const regBtn = t.closest<HTMLButtonElement>('[data-register]');
         if (regBtn) {
             openRegister(regBtn.dataset.register);
@@ -538,8 +527,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
 
     const setFolded = (side: Side, key: SectionKey, folded: boolean) => {
         ui = {...ui, [side]: {...ui[side], [key]: folded}};
-        if (key === 'settled') renderSettled();
-        else renderList();
+        renderList();
     };
 
     /** 捲到另一邊該客人那一格並閃一下；那一組是收起的就先展開。 */
@@ -593,32 +581,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         const hint = $('filter-hint');
         hint.hidden = !onlyNotes;
         hint.innerHTML = onlyNotes ? `目前只顯示<b>需確認的 ${warn} 位</b>，再點一次「需要先確認」的格子顯示全部。` : '';
-        renderSettled();
         renderList();
-    };
-
-    const renderSettled = () => {
-        const groups = result.settled;
-        $('settled-card').hidden = !groups.length;
-        const sf = $('settled-fold');
-        const folded = ui.table.settled;
-        sf.setAttribute('aria-expanded', String(!folded));
-        sf.innerHTML = `<span class="ac-fold-icon" aria-hidden="true">${folded ? '▸' : '▾'}</span><span class="ac-fold-title">已結清（不催）：${groups.length} 位，合計 ${money(result.settled_total)} 元</span>`;
-        $('settled').hidden = folded;
-        $('settled').innerHTML = groups.length && !folded
-            ? `<div class="ac-table-wrap"><table class="ac-table">
-                <thead><tr><th>代號</th><th>客人</th><th>哪幾期</th><th class="ac-num">金額</th><th>原因</th><th>標記日期</th><th></th></tr></thead>
-                <tbody>${groups.map((g) => `<tr><td>${esc(g.code)}</td><td><b>${esc(g.name)}</b></td>
-                  <td class="ac-periods">${g.lines.length
-                    ? g.lines.map((i) => `${esc(i.period)}${i.manual?.reason ? `（${esc(i.manual.reason)}）` : ''} ${money(i.owed)}`).join('<br>')
-                    : '<span class="muted">目前沒有符合的期別</span>'}</td>
-                  <td class="ac-num">${money(g.total)}</td>
-                  <td>${esc(g.reason || '（未填）')}</td>
-                  <td>${when(g.marked_at).slice(0, 10)}</td>
-                  <td><button type="button" class="btn btn-secondary btn-xs" data-unsettle="${esc(g.id)}">取消</button></td></tr>`).join('')}
-                </tbody></table></div>
-              <div class="ac-settled-total">不催的金額合計 ${money(result.settled_total)} 元</div>`
-            : '';
     };
 
     const itemHtml = (c: Debtor, i: DebtItem): string => {
@@ -785,7 +748,7 @@ function confirmDialog(title: string, message: string, okLabel: string): Promise
 function clearDialog(hasMarks: boolean): Promise<{clearMarks: boolean} | null> {
     const body = `<p>確定要清除這台電腦記住的所有月份嗎？清除後要重新放入各月的檔案才能再算欠款。</p>`
         + (hasMarks ? `<label class="ac-check"><input type="checkbox" data-role="also-marks">
-            <span>同時清除「已結清」標記（沒勾的話標記會保留，之後放回檔案仍然有效）</span></label>` : '');
+            <span>一起清掉已結清標記、手動加的欠款、月結設定、改過的催款訊息（清掉後不能復原；沒勾則全部保留，之後放回檔案仍然有效）</span></label>` : '');
     const {dialog, close} = openModal('清除全部記錄', body,
         `<button type="button" class="btn btn-secondary" data-act="cancel">取消</button>
          <button type="button" class="btn btn-primary" data-act="ok">全部清除</button>`);
@@ -811,7 +774,8 @@ function settleDialog(c: Debtor): Promise<{reason: string; picks: string[]; peri
       <label class="ac-field"><span>原因（選填）</span>
         <input class="app-form-input" type="text" data-role="reason" placeholder="例如：已補款、回饋金自扣" autocomplete="off"></label>
       <div class="ac-chips" data-role="chips"></div>
-      <div class="ac-settle-note" data-role="settle-note"></div>`;
+      <div class="ac-settle-note" data-role="settle-note"></div>
+      <div class="ac-settle-warn">⚠ 按錯的話，請在 ${UNDO_SECONDS} 秒內按畫面上方的「復原」；提示消失後就不能改回來了。</div>`;
     const {dialog, close} = openModal('標記已結清', body,
         `<button type="button" class="btn btn-secondary" data-act="cancel">取消</button>
          <button type="button" class="btn btn-primary" data-act="ok">確定</button>`);
@@ -823,7 +787,7 @@ function settleDialog(c: Debtor): Promise<{reason: string; picks: string[]; peri
         const n = checked().length;
         okBtn.disabled = !n;
         noteEl.textContent = n
-            ? `確定後，勾選的 ${n} 筆不再算欠款${n < c.lines.length ? `，其餘 ${c.lines.length - n} 筆照常催` : ''}。之後新的月份沒付仍會出現；按錯可以在畫面上方按「復原」。`
+            ? `確定後，勾選的 ${n} 筆不再算欠款${n < c.lines.length ? `，其餘 ${c.lines.length - n} 筆照常催` : ''}。之後新的月份沒付仍會出現。`
             : '請至少勾選一期。';
     };
     dialog.addEventListener('change', (e) => {

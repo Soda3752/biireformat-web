@@ -1172,7 +1172,7 @@ describe.skipIf(![7, 8, 9, 10].every((m) => existsSync(DL(m))))('實際對帳檔
 describe('畫面狀態（各組收合）', () => {
     test('預設全部收起，總表與訊息區各自獨立、每次回傳新物件', () => {
         const p = defaultUiPrefs();
-        expect(p.table).toEqual({overdue: true, four: true, three: true, two: true, monthly_due: true, one: true, settled: true});
+        expect(p.table).toEqual({overdue: true, four: true, three: true, two: true, monthly_due: true, one: true});
         expect(p.messages).toEqual(p.table);
         expect(p.table).not.toBe(p.messages);
         p.table.two = false;
