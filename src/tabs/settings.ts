@@ -200,7 +200,7 @@ export function renderSettingsPanel(tab: TabDefinition): HTMLElement {
         <p class="settings-pane-hint">
           這份清單同時決定商品的「排列順序」與「代送費」，會影響：<br>
           ① <strong>帳單、代送費、生成手填本</strong>：商品的排列順序（清單裡沒有的商品會排到最後）。<br>
-          ② <strong>代送費分頁與代送費報表</strong>：每項商品的代送費金額（取自下方「代送費」欄位）。<br>
+          ② <strong>帳單分頁的代送費區塊與代送費報表</strong>：每項商品的代送費金額（取自下方「代送費」欄位）。<br>
           ③ <strong>代送費未設定提醒</strong>：清單裡沒有、或代送費欄位空白的商品，會被標出來提醒補登。
         </p>
         <div class="settings-toolbar">

@@ -4,11 +4,13 @@
  *  - 每家一個勾選框（預設不勾），有「全選」「全不勾」「加進順序」
  *  - 按「加進順序」：勾選的加進該份排序（帳單、明細客戶都預設加該線最後，可選排在同線誰後面），
  *    沒勾的記進「不加入順序」名單，下次讀到不再列出（可到設定頁對應分頁「恢復」）
+ *  - 帳單分頁勾選的會同時加進明細客戶排序；明細分頁勾選的只加明細
  *  - 排序或名單在別處被改了（設定頁編輯、恢復）就重列，已勾的、選好的位置保留
  */
 
 import {
     applyNewCustomers,
+    applyNewCustomersFromBill,
     CUSTOMER_ORDER_CHANGED_EVENT,
     type CustomerOrderEntry,
     type CustomerOrderVariant,
@@ -36,7 +38,7 @@ export interface NewCustomerPickerController {
 }
 
 const LABEL: Record<CustomerOrderVariant, {order: string; pane: string; where: string}> = {
-    bill: {order: '帳單客戶排序', pane: '設定 → 帳單客戶', where: '預設加在該線最後，也可以選排在哪家後面'},
+    bill: {order: '帳單客戶排序', pane: '設定 → 帳單客戶', where: '帳單和明細的客戶排序都會加，預設加在該線最後，也可以選排在哪家後面'},
     overview: {order: '明細客戶排序', pane: '設定 → 明細客戶', where: '預設加在該線最後，也可以選排在哪位客戶後面'},
 };
 
@@ -122,13 +124,17 @@ export function createNewCustomerPicker(opts: NewCustomerPickerOptions): NewCust
                 rejected.push(item);
             }
         }
-        const added = applyNewCustomers(variant, picked, rejected);
+        const result = variant === 'bill' ? applyNewCustomersFromBill(picked, rejected) : null;
+        const added = result ? result.bill : applyNewCustomers(variant, picked, rejected);
         const parts: string[] = [];
         if (added.length) parts.push(`已加進${label.order}：${describeAddedCustomers(added)}，可到「${label.pane}」拖曳調整位置`);
+        if (result && added.length) parts.push(describeOverviewResult(result.overview, added.length));
         if (rejected.length) parts.push(`${rejected.length} 家記成不加入順序，以後不再列出（可到「${label.pane}」恢復）`);
         showToast({
             variant: 'success',
-            title: added.length ? `${label.order}新增 ${added.length} 家` : '已記成不加入順序',
+            title: !added.length ? '已記成不加入順序'
+                : result ? `帳單新增 ${added.length} 家、明細新增 ${result.overview?.length ?? 0} 家`
+                : `${label.order}新增 ${added.length} 家`,
             message: parts.join('；'),
             duration: 10000,
         });
@@ -159,6 +165,14 @@ export function createNewCustomerPicker(opts: NewCustomerPickerOptions): NewCust
     window.addEventListener(ORDER_SKIP_CHANGED_EVENT, onChanged);
 
     return {element: el, refresh: render};
+}
+
+/** 帳單頁加完後，說明明細客戶排序實際加了幾家（null＝明細排序還沒建立）。 */
+function describeOverviewResult(overview: ReadonlyArray<CustomerOrderEntry> | null, pickedCount: number): string {
+    if (overview === null) return '明細客戶排序還沒建立，所以只加了帳單';
+    const existing = pickedCount - overview.length;
+    if (overview.length === 0) return '明細客戶排序本來就有這些店家，沒有再加';
+    return `明細客戶排序也加了 ${overview.length} 家${existing > 0 ? `（另外 ${existing} 家明細本來就有）` : ''}`;
 }
 
 /** 新店家的位置選單（帳單、明細共用）：預設「放第 N 線最後」，或排在同一線某位客戶後面。 */

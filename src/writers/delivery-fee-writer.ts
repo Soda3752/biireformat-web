@@ -56,6 +56,11 @@ import { getDeliveryFee, getItemIndex } from '@/domain/sorting-list';
 const FILE_END_FIX = '.xlsx';
 const EXCLUDE_LIST: ReadonlyArray<string> = ['7001'];
 
+/** 要算代送費的客戶（排除 EXCLUDE_LIST）。 */
+export function getDeliveryCustomers(bill: Bill): CustomerModel[] {
+  return bill.customerModels.filter((c) => !EXCLUDE_LIST.includes(c.code));
+}
+
 export interface DeliveryFeeFile {
   filename: string;
   blob: Blob;
@@ -84,7 +89,7 @@ export class DeliveryFeeWriter {
     this.setupColumns(ws);
 
     // 輸出每位客戶（排除 EXCLUDE_LIST）
-    const customers = this.bill.customerModels.filter((c) => !EXCLUDE_LIST.includes(c.code));
+    const customers = getDeliveryCustomers(this.bill);
     const totalAddrs: string[] = [];
     for (const customer of customers) {
       totalAddrs.push(this.writeCustomer(ws, customer));

@@ -108,7 +108,8 @@ export function buildDataset(
                 if (isCostUnset) unsetCost.add(product.name);
 
                 for (const order of product.orderList) {
-                    const amount = order.count * product.price;
+                    const price = product.priceOf(order);
+                    const amount = order.count * price;
                     const costAmount = order.count * cost;
                     rows.push({
                         fileId: file.id,
@@ -126,7 +127,7 @@ export function buildDataset(
                         productName: product.name,
                         category: category ?? UNCATEGORIZED,
                         count: order.count,
-                        price: product.price,
+                        price,
                         amount,
                         cost,
                         costAmount,

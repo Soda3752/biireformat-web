@@ -410,8 +410,7 @@ export function createProductRow(
     const cells: StyledCell[] = [[product.name, cellStyle]];
 
     for (const day of dateRange) {
-      const order = product.orderList.find((o) => o.day === day);
-      cells.push([order ? order.count : '', cellStyle]);
+      cells.push([product.getDayCount(day) ?? '', cellStyle]);
     }
 
     if (dateRange.length < maxDate) {
@@ -473,8 +472,7 @@ export function createProductRowBySlots(
         const cells: StyledCell[] = [[product.name, cellStyle]];
 
         for (const src of sources) {
-            const order = product.orderList.find((o) => o.day === src.day && o.month === src.month);
-            cells.push([order ? order.count : '', cellStyle]);
+            cells.push([product.getDayCount(src.day, src.month) ?? '', cellStyle]);
         }
 
         if (slots.length < maxDate) {

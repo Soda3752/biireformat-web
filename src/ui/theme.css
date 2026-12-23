@@ -661,6 +661,85 @@ p {
   color: var(--color-text-primary);
 }
 
+/* 帳單頁：可點擊下載的統計格 */
+.metric-grid-hint,
+.bill-delivery-hint {
+  margin-bottom: var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.metric-button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.metric-button:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background-color: var(--color-surface);
+}
+
+.metric-button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.metric-button:disabled {
+  opacity: 1;
+}
+
+/* 只淡化數字，不能點的原因要看得清楚 */
+.metric-button:disabled .metric-label,
+.metric-button:disabled .metric-value {
+  opacity: 0.5;
+}
+
+.metric-action {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--color-primary);
+}
+
+.metric-button[data-blocked="true"] .metric-action {
+  color: var(--color-text-secondary);
+}
+
+/* 帳單頁：代送費區塊 */
+.bill-delivery {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+
+.bill-delivery[hidden] {
+  display: none;
+}
+
+.bill-delivery-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  margin-bottom: var(--space-4);
+}
+
+.bill-delivery-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.bill-delivery-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}
+
 .metric-date {
     display: flex;
     flex-direction: column;
@@ -930,88 +1009,29 @@ p {
 
 /* Date shift stepper */
 .date-shift {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-3);
-    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
 }
 
 .date-shift-label {
-    font-size: var(--font-size-base);
-    color: var(--color-text-primary);
-}
-
-.date-shift-control {
     display: inline-flex;
-    align-items: stretch;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    overflow: hidden;
-    background-color: var(--color-surface);
-}
-
-.date-shift-step {
-    border: none;
-    background-color: transparent;
-    color: var(--color-text-primary);
-    width: 32px;
-    font-size: var(--font-size-lg);
-    line-height: 1;
-    cursor: pointer;
-    transition: background-color var(--motion-fast);
-}
-
-.date-shift-step:hover:not(:disabled) {
-    background-color: var(--color-surface-hover);
-}
-
-.date-shift-step:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-
-.date-shift-input {
-    width: 56px;
-    border: none;
-    border-left: 1px solid var(--color-border);
-    border-right: 1px solid var(--color-border);
-    background-color: transparent;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
+    align-items: center;
+    gap: var(--space-2);
     font-size: var(--font-size-base);
     color: var(--color-text-primary);
-    padding: var(--space-2) 0;
-    -moz-appearance: textfield;
+    cursor: pointer;
 }
 
-.date-shift-input:focus {
-    outline: none;
-    background-color: var(--color-surface-hover);
-}
-
-.date-shift-input::-webkit-outer-spin-button,
-.date-shift-input::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-}
-
-.date-shift.is-disabled {
+.date-shift.is-disabled .date-shift-label {
     opacity: 0.5;
-}
-
-.date-shift.is-disabled .date-shift-input {
     cursor: not-allowed;
 }
 
 .date-shift-hint {
     font-size: var(--font-size-sm);
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
     font-variant-numeric: tabular-nums;
-    position: absolute;
-    left: 100%;
-    margin-left: var(--space-3);
-    white-space: nowrap;
-    pointer-events: none;
 }
 
 /* Utilities */

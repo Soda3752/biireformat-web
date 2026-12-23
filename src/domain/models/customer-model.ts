@@ -21,6 +21,8 @@ export class CustomerModel {
 
   productSetting: ProductSetting | null = null;
   readonly productList: Product[] = [];
+  /** 依檔案順序的原始單（含單價），供整月檔切日期範圍時重新組成商品列表 */
+  readonly orders: OrderInfo[] = [];
 
   /** 是否為月結 */
   isMonthly = false;
@@ -57,6 +59,7 @@ export class CustomerModel {
   }
 
   appendOrderInfo(orderInfo: OrderInfo): void {
+    this.orders.push(orderInfo);
     const found = this.productList.find((p) => p.name === orderInfo.productName);
     if (found) {
       found.appendOrderInfo(orderInfo);
@@ -88,6 +91,11 @@ export class CustomerModel {
     };
     const address = valueAfter(PARAM_ADDRESS, PARAM_CONTACT);
     this.companyTitle = address || valueAfter(PARAM_CONTACT, PARAM_SETTING);
+  }
+
+  /** 請款單的列：同品名不同單價各一列，相鄰且依首次出現順序。 */
+  getProductsByPrice(): Product[] {
+    return this.productList.flatMap((p) => p.splitByPrice());
   }
 
   getTotalPrice(): number {

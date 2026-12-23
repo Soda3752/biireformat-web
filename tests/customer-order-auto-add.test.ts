@@ -24,7 +24,7 @@ Object.assign(globalThis, {
 });
 
 const {
-    addOrderSkip, appendNewCustomers, applyNewCustomers, CUSTOMER_ORDER_CHANGED_EVENT, describeAddedCustomers,
+    addOrderSkip, appendNewCustomers, applyNewCustomers, applyNewCustomersFromBill, CUSTOMER_ORDER_CHANGED_EVENT, describeAddedCustomers,
     findNewCustomers, getCustomerOrderBill, getCustomerOrderOverview, getOrderSkip, invalidateCustomerOrderBill,
     invalidateCustomerOrderOverview, ORDER_SKIP_CHANGED_EVENT, removeOrderSkip, serializeCustomerOrderCsv,
 } = await import('../src/domain/customer-order-loader');
@@ -201,6 +201,75 @@ describe('applyNewCustomers：勾選的才加，沒勾的記住', () => {
         addOrderSkip('bill', [NEW_B]);
         addOrderSkip('bill', [NEW_B, {code: ' ', name: 'x'}, NEW_C]);
         expect(getOrderSkip('bill')).toEqual([NEW_B, NEW_C]);
+    });
+});
+
+describe('applyNewCustomersFromBill：帳單頁勾選的，帳單和明細都加', () => {
+    const codes = (list: ReadonlyArray<{code: string}>) => list.map((e) => e.code);
+    const setOverview = (list: Array<{code: string; name: string}>) => {
+        localSettings.setCustomerOrderOverview(serializeCustomerOrderCsv(list));
+        invalidateCustomerOrderOverview();
+    };
+
+    test('兩份都加在同一家後面，並各自通知設定頁', () => {
+        seed();
+        const r = applyNewCustomersFromBill([{...NEW_C, after: '2005'}], []);
+        expect(r).toEqual({bill: [NEW_C], overview: [NEW_C]});
+        for (const list of [getCustomerOrderBill(), getCustomerOrderOverview()]) {
+            expect(codes(list)).toEqual(['1003', '1001', '2005', '2009', '2001']);
+        }
+        expect(events).toEqual([
+            {type: CUSTOMER_ORDER_CHANGED_EVENT, detail: {variant: 'bill'}},
+            {type: CUSTOMER_ORDER_CHANGED_EVENT, detail: {variant: 'overview'}},
+        ]);
+    });
+
+    test('明細沒有那一家：明細放該線最後，帳單照選的位置', () => {
+        seed();
+        setOverview(ORDER.filter((e) => e.code !== '1003'));
+        applyNewCustomersFromBill([{...NEW_A, after: '1003'}], []);
+        expect(codes(getCustomerOrderBill())).toEqual(['1003', '1009', '1001', '2005', '2001']);
+        expect(codes(getCustomerOrderOverview())).toEqual(['1001', '1009', '2005', '2001']);
+    });
+
+    test('明細已經有的不重複加、不移動，回報只算實際加的', () => {
+        seed();
+        const overview = [NEW_A, ...ORDER];
+        setOverview(overview);
+        const r = applyNewCustomersFromBill([{...NEW_A, after: '1001'}, NEW_B], []);
+        expect(r).toEqual({bill: [NEW_A, NEW_B], overview: [NEW_B]});
+        expect(getCustomerOrderOverview()).toEqual([...overview, NEW_B]);
+    });
+
+    test('在明細「不加入順序」名單裡的：加進明細並從名單移除，其他人留著', () => {
+        seed();
+        addOrderSkip('overview', [NEW_A, NEW_B]);
+        applyNewCustomersFromBill([NEW_A], []);
+        expect(codes(getCustomerOrderOverview())).toContain('1009');
+        expect(getOrderSkip('overview')).toEqual([NEW_B]);
+        expect(events.at(-1)).toEqual({type: ORDER_SKIP_CHANGED_EVENT, detail: {variant: 'overview'}});
+    });
+
+    test('明細排序尚未建立或是空的：只加帳單，不建立明細排序、不動名單', () => {
+        seed();
+        store.delete('bii.settings.customerOrder.overview.csv');
+        invalidateCustomerOrderOverview();
+        addOrderSkip('overview', [NEW_A]);
+        expect(applyNewCustomersFromBill([NEW_A], [])).toEqual({bill: [NEW_A], overview: null});
+        expect(localSettings.hasCustomerOrderOverview()).toBe(false);
+        expect(getOrderSkip('overview')).toEqual([NEW_A]);
+        setOverview([]);
+        expect(applyNewCustomersFromBill([NEW_B], []).overview).toBeNull();
+        expect(getCustomerOrderOverview()).toEqual([]);
+    });
+
+    test('沒勾的只記在帳單名單，明細排序和名單都不動', () => {
+        seed();
+        expect(applyNewCustomersFromBill([], [NEW_A, NEW_B])).toEqual({bill: [], overview: []});
+        expect(getOrderSkip('bill')).toEqual([NEW_A, NEW_B]);
+        expect(getOrderSkip('overview')).toEqual([]);
+        expect(getCustomerOrderOverview()).toEqual(ORDER);
+        expect(events).toEqual([{type: ORDER_SKIP_CHANGED_EVENT, detail: {variant: 'bill'}}]);
     });
 });
 

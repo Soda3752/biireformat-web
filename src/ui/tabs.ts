@@ -11,7 +11,6 @@ export interface TabDefinition {
 export const TABS: readonly TabDefinition[] = [
   { id: 'bill', label: '帳單', icon: 'receipt', hash: '#bill' },
   { id: 'overview', label: '明細', icon: 'list', hash: '#overview' },
-  { id: 'delivery', label: '代送費', icon: 'truck', hash: '#delivery' },
   { id: 'bank', label: '對帳', icon: 'bank', hash: '#bank' },
     {id: 'bank-v2', label: '對帳 2.0', icon: 'bank', hash: '#bank-v2'},
     {id: 'auto-collect', label: '自動催款', icon: 'list', hash: '#auto-collect'},
@@ -33,6 +32,9 @@ export const TABS: readonly TabDefinition[] = [
 ] as const;
 
 const DEFAULT_TAB_ID = 'bill';
+
+/** 已移除分頁的舊網址 → 現在的分頁（代送費已併入帳單頁）。 */
+const LEGACY_HASH_TAB: Readonly<Record<string, string>> = {'#delivery': 'bill'};
 
 const REVEALED_STORAGE_KEY = 'revealed-hidden-tabs';
 
@@ -191,6 +193,7 @@ export function resolveInitialTab(): string {
   const hash = window.location.hash;
   const found = TABS.find((t) => t.hash === hash);
   if (found && isTabVisible(found)) return found.id;
+  if (LEGACY_HASH_TAB[hash]) return LEGACY_HASH_TAB[hash];
   return DEFAULT_TAB_ID;
 }
 

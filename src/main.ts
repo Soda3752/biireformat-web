@@ -18,7 +18,6 @@ import {
 import {renderPlaceholderPanel} from '@/tabs/placeholder';
 import {renderBillReformatPanel} from '@/tabs/bill-reformat';
 import {renderBillOverviewPanel} from '@/tabs/bill-overview';
-import {renderDeliveryFeePanel} from '@/tabs/delivery-fee';
 import {renderBankNameFormatPanel} from '@/tabs/bank-name-format';
 import {renderBankNameFormatV2Panel} from '@/tabs/bank-name-format-v2';
 import {renderAutoCollectPanel} from '@/tabs/auto-collect';
@@ -78,8 +77,6 @@ async function bootstrap(): Promise<void> {
         mainHost.appendChild(renderBillReformatPanel(tab));
     } else if (tab.id === 'overview') {
         mainHost.appendChild(renderBillOverviewPanel(tab));
-    } else if (tab.id === 'delivery') {
-      mainHost.appendChild(renderDeliveryFeePanel());
     } else if (tab.id === 'bank') {
       mainHost.appendChild(renderBankNameFormatPanel(tab));
     } else if (tab.id === 'bank-v2') {

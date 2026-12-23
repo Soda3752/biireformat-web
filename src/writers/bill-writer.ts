@@ -45,6 +45,7 @@ import {
   RIGHT_LINE_WIDTH_POI,
 } from './sheet-extension';
 
+import {usesDateShift} from '@/domain/bill-range';
 import type {Bill} from '@/domain/models/bill';
 import type {CustomerModel} from '@/domain/models/customer-model';
 import type {Product} from '@/domain/models/product';
@@ -194,8 +195,10 @@ export class BillWriter {
     /**
      * DateSlot 序列：每格的 displayDay 是原日期，sourceMonth/Day 是「校正後要去原資料找的日期」。
      * shift=+1 → display 4/1 格的 source=3/31，達成「3/31 訂單併入 4/1 格」。
+     * 校正只對第8線：其他線一律用沒有校正的 plainSlots。
      */
-    private readonly halfMonthSlots: DateSlot[];
+    private readonly shiftedSlots: DateSlot[];
+    private readonly plainSlots: DateSlot[];
 
   constructor(
     private readonly bill: Bill,
@@ -210,14 +213,16 @@ export class BillWriter {
       this.displayMonth = String(head.getMonth() + 1);
       this.displayYear = String(head.getFullYear() - 1911);
 
-      this.halfMonthSlots = dates.map((d) => {
-          const src = new Date(d.getTime() - dateShiftDays * ONE_DAY_MS);
+      const buildSlots = (shiftDays: number): DateSlot[] => dates.map((d) => {
+          const src = new Date(d.getTime() - shiftDays * ONE_DAY_MS);
           return {
               displayDay: d.getDate(),
               sourceMonth: src.getMonth() + 1,
               sourceDay: src.getDate(),
           };
       });
+      this.shiftedSlots = buildSlots(dateShiftDays);
+      this.plainSlots = buildSlots(0);
   }
 
   /** 產出所有檔案的 Blob 列表，呼叫端負責下載/打包 ZIP。 */
@@ -240,7 +245,7 @@ export class BillWriter {
   /* ------------------------------------------------------------
      P2.11 半月結：依「線別」分檔
      ------------------------------------------------------------ */
-  private async writeHalfMonth(): Promise<BillFile[]> {
+  async writeHalfMonth(): Promise<BillFile[]> {
     const grouped = this.bill.groupedCustomerByLine();
     const files: BillFile[] = [];
 
@@ -266,7 +271,7 @@ export class BillWriter {
   /* ------------------------------------------------------------
      P2.12 全月結：月結客戶共一檔，sheet 名「月結」
      ------------------------------------------------------------ */
-  private async writeFullMonth(): Promise<BillFile | null> {
+  async writeFullMonth(label = '月結'): Promise<BillFile | null> {
     const monthly = this.sortByOrderList(getMonthlyCustomer(this.bill.customerModels));
     if (monthly.length === 0) return null;
 
@@ -278,7 +283,7 @@ export class BillWriter {
     this.writeCustomers(ws, monthly, 'full');
 
     return {
-      filename: this.getFilename('月結'),
+      filename: this.getFilename(label),
       blob: await workbookToBlob(wb),
     };
   }
@@ -286,7 +291,7 @@ export class BillWriter {
   /* ------------------------------------------------------------
      現金：所有現金客戶共一檔（與 isFullMonth 無關）
      ------------------------------------------------------------ */
-  private async writeCash(): Promise<BillFile | null> {
+  async writeCash(label = '現金'): Promise<BillFile | null> {
     const cash = this.sortByOrderList(getCashCustomer(this.bill.customerModels));
     if (cash.length === 0) return null;
 
@@ -298,7 +303,7 @@ export class BillWriter {
     this.writeCustomers(ws, cash, 'half');
 
     return {
-      filename: this.getFilename('現金'),
+      filename: this.getFilename(label),
       blob: await workbookToBlob(wb),
     };
   }
@@ -354,11 +359,12 @@ export class BillWriter {
       createCustInfo(ws, customer, this.displayYear, this.displayMonth, max);
       createDateRangeRow(ws, this.displayDateRange, 0, BILL_ROW_HEIGHT_POI, true);
     // 數量為 0 的品項不顯示（數量 0 → 合計 0，總計不變；負數退貨仍保留）
-    const sources = this.halfMonthSlots.map((s) => ({month: s.sourceMonth, day: s.sourceDay}));
-    const products = customer.productList.filter((p) => p.getCountForDates(sources) !== 0);
-    const range = createProductRowBySlots(ws, products, this.halfMonthSlots);
+    const slots = usesDateShift(customer) ? this.shiftedSlots : this.plainSlots;
+    const sources = slots.map((s) => ({month: s.sourceMonth, day: s.sourceDay}));
+    const products = customer.getProductsByPrice().filter((p) => p.getCountForDates(sources) !== 0);
+    const range = createProductRowBySlots(ws, products, slots);
     if (!range) createBlankProductRow(ws, max);
-    createTotalRowBySlots(ws, customer, max, this.halfMonthSlots, range ? [range] : []);
+    createTotalRowBySlots(ws, customer, max, slots, range ? [range] : []);
     // 頁尾由 writeCustomers 依剩餘空間決定是否寫入
   }
 
@@ -391,7 +397,7 @@ export class BillWriter {
 
   /** 該日期段內數量不為 0 的品項（與 createProductRow 相同以 day 比對）。 */
   private nonZeroIn(customer: CustomerModel, range: ReadonlyArray<number>): Product[] {
-    return customer.productList.filter((p) => p.getDateRangeCount(range) !== 0);
+    return customer.getProductsByPrice().filter((p) => p.getDateRangeCount(range) !== 0);
   }
 
   /* ------------------------------------------------------------

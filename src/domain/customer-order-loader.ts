@@ -185,6 +185,24 @@ export function applyNewCustomers(
     return added;
 }
 
+/**
+ * 帳單頁按「加進順序」：勾選的同時加進帳單和明細兩份排序；沒勾的只記在帳單的「不加入順序」，不動明細。
+ *  - 明細的位置跟帳單選的一樣（排在同一家後面）；明細沒有那一家就放該線最後，明細已有的不重複加、不移動。
+ *  - 勾選的若在明細的「不加入順序」名單裡，一併移除。
+ *  - 明細排序尚未建立或是空的就不碰（免得變成只有幾家的排序），overview 回傳 null。
+ */
+export function applyNewCustomersFromBill(
+    picked: ReadonlyArray<{code: string; name: string; after?: string | null}>,
+    rejected: ReadonlyArray<CustomerOrderEntry>,
+): {bill: CustomerOrderEntry[]; overview: CustomerOrderEntry[] | null} {
+    const bill = applyNewCustomers('bill', picked, rejected);
+    if (getCustomerOrderOverview().length === 0) return {bill, overview: null};
+    const overview = applyNewCustomers('overview', picked, []);
+    const codes = new Set(picked.map((c) => c.code.trim()));
+    if (getOrderSkip('overview').some((e) => codes.has(e.code))) removeOrderSkip('overview', [...codes]);
+    return {bill, overview};
+}
+
 /** 通知用的白話：「8068 B70C、4092 月所」，太多就截斷。 */
 export function describeAddedCustomers(added: ReadonlyArray<CustomerOrderEntry>, max = 10): string {
     const shown = added.slice(0, max).map((e) => `${e.code} ${e.name}`.trim()).join('、');
