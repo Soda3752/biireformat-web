@@ -14,6 +14,7 @@
  * - 還沒結帳的期別（整期沒有人付款，或下期和上個月下期幾乎一樣＝複製來的佔位）略過，不算欠款。
  * - 已付清（沒有欠款）的期別：備註、多收、金額對不上的入帳只當一般說明（info），不列「需要先確認」；有欠款的期別照舊列注意事項（notes）。
  * - 「已結清」可只勾部分期別：只有勾的期別不算欠款，其餘照常催。
+ * - 「超過 2 個月未付款」：最早一筆欠款的月份 ≤ 今天的月份減 2（只欠 1 期也算），只用來在畫面上提醒，不影響分組與訊息。
  */
 
 import {
@@ -949,6 +950,31 @@ export function compute(history: History, marks: Marks = emptyMarks(), legacy: L
         chase, chase_total: sumTotal(chase), light, light_total: sumTotal(light),
         settled, settled_total: settled.reduce((t, g) => t + g.total, 0),
     };
+}
+
+/** 最早一筆欠款距今天的月份達此數，就列入「超過 2 個月未付款」（12 月時：10 月或更早）。 */
+export const OVERDUE_MONTHS = 2;
+
+export interface OverdueDebtor {
+    debtor: Debtor;
+    /** 最早一筆欠款的月份鍵。 */
+    oldest_key: string;
+    /** 欠了幾個月＝今天的月份 − 最早欠款月份。 */
+    months: number;
+}
+
+/** 月份鍵（2026-10）距離今天的月份幾個月，只看年月、不看日期。 */
+export const monthsSince = (key: string, today: Date): number =>
+    (today.getFullYear() - +key.slice(0, 4)) * 12 + (today.getMonth() + 1 - +key.slice(5));
+
+/** 超過 2 個月未付款的客人（傳入 compute 的 customers，只欠 1 期的也算）：欠最久的在前，一樣久的欠款多的在前。 */
+export function overdueDebtors(customers: ReadonlyArray<Debtor>, today: Date = new Date()): OverdueDebtor[] {
+    return customers.flatMap((debtor): OverdueDebtor[] => {
+        if (!debtor.items.length) return [];
+        const oldest_key = debtor.items.reduce((min, i) => (i.month_key < min ? i.month_key : min), debtor.items[0].month_key);
+        const months = monthsSince(oldest_key, today);
+        return months >= OVERDUE_MONTHS ? [{debtor, oldest_key, months}] : [];
+    }).sort((a, b) => b.months - a.months || b.debtor.total - a.debtor.total);
 }
 
 /** 畫面上的篩選：關鍵字比對代號或店名；onlyNotes 時只留有注意事項的。 */

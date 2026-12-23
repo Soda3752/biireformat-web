@@ -38,6 +38,8 @@ import {
     money,
     sumMessageLines,
     monthLabel,
+    type OverdueDebtor,
+    overdueDebtors,
     removeManualDebt,
     removeMonth,
     setMessageEdit,
@@ -154,6 +156,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
     let marks: Marks = loadMarks(history);
     let templates: MessageTemplates = loadTemplates();
     let result: CollectResult = compute(history, marks, {}, new Date(), templates);
+    let overdue = new Map<string, OverdueDebtor>(); // 超過 2 個月未付款的客人（custId → 資料），每次 render 重算
     const copied = new Set<string>();
     const editing = new Map<string, string>(); // 正在編輯訊息的客人 → 文字框目前內容（重畫清單時保留）
     let ui: UiPrefs = defaultUiPrefs(); // 各組收合狀態：只在記憶體，每次載入一律全部收起（不記住）
@@ -561,7 +564,9 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
     // ---------- 畫面
 
     const render = () => {
-        result = compute(history, marks, {}, new Date(), templates);
+        const today = new Date();
+        result = compute(history, marks, {}, today, templates);
+        overdue = new Map(overdueDebtors(result.customers, today).map((o) => [custId(o.debtor), o]));
         const {months} = result;
         $('clear-all').hidden = !months.length;
         $('months').innerHTML = months.length
@@ -645,13 +650,15 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         `<button type="button" class="btn btn-secondary btn-xs" data-monthly="${esc(custId(c))}">${c.monthly ? '取消月結' : '設為月結'}</button>`;
 
     /** 分組標題列：整條可點來收合／展開，收起時仍看得到人數與金額。 */
-    const groupHead = (side: Side, key: DebtGroup, list: Debtor[]): string => {
+    const groupHead = (side: Side, key: DebtGroup | 'overdue', list: Debtor[]): string => {
         const total = list.reduce((t, c) => t + c.total, 0);
-        const note = key === 'one' ? '　不催款，也不算進上面的欠款總額' : '';
+        const label = key === 'overdue' ? '超過2個月未付款' : GROUP_LABEL[key];
+        const note = key === 'one' ? '　不催款，也不算進上面的欠款總額'
+            : key === 'overdue' ? '<span class="ac-group-note">與下面各組重複列出，不另外加總</span>' : '';
         const folded = ui[side][key];
         return `<button type="button" class="ac-fold-btn" data-fold="${side}:${key}" aria-expanded="${!folded}"
             title="${folded ? '點一下展開' : '點一下收起'}"><span class="ac-fold-icon" aria-hidden="true">${folded ? '▸' : '▾'}</span>
-            <span class="ac-fold-title">${esc(GROUP_LABEL[key])}：${list.length} 位，合計 ${money(total)} 元${note}</span></button>`;
+            <span class="ac-fold-title">${esc(label)}：${list.length} 位，合計 ${money(total)} 元${note}</span></button>`;
     };
 
     const msgBody = (c: Debtor): string => {
@@ -684,8 +691,17 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         const nameCell = (c: Debtor): string => (c.group === 'one'
             ? `<b>${esc(c.name)}</b>`
             : `<button type="button" class="ac-name-link" data-jump="${esc(custId(c))}" title="跳到下面這位的催款訊息"><b>${esc(c.name)}</b></button>`);
-        const row = (c: Debtor): string => `<tr data-row="${esc(custId(c))}" class="${copied.has(custId(c)) ? 'is-done' : ''}">
-                <td>${esc(c.code)}</td><td>${nameCell(c)}${monthlyTag(c)}${periodsInfo(c)}</td>
+        const overdueTag = (c: Debtor, withMonth: boolean): string => {
+            const o = overdue.get(custId(c));
+            if (!o) return '';
+            const oldest = esc(monthLabel(o.oldest_key));
+            return `<span class="ac-warn-tag" title="最早欠款：${oldest}">${withMonth ? `最早 ${oldest}，` : ''}欠 ${o.months} 個月</span>`;
+        };
+        const rowClass = (c: Debtor): string =>
+            [copied.has(custId(c)) ? 'is-done' : '', overdue.has(custId(c)) ? 'is-overdue' : ''].filter(Boolean).join(' ');
+        // 「超過2個月未付款」那組是重複列出的，不帶 data-row，從訊息區跳回總表時才會落在原本分組那一列
+        const row = (c: Debtor, repeated = false): string => `<tr ${repeated ? 'data-overdue-row' : 'data-row'}="${esc(custId(c))}" class="${rowClass(c)}">
+                <td>${esc(c.code)}</td><td>${nameCell(c)}${monthlyTag(c)}${overdueTag(c, repeated)}${periodsInfo(c)}</td>
                 <td class="ac-periods">${c.lines.map((i) => itemHtml(c, i)).join('<br>')}${pendingInfo(c)}</td>
                 <td class="ac-num"><b>${money(c.total)}</b></td>
                 <td>${c.notes.map((n) => `<div class="ac-note">${esc(n)}</div>`).join('')}${infoHtml(c)}</td>
@@ -694,12 +710,18 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
                   <button type="button" class="btn btn-secondary btn-xs" data-adddebt="${esc(custId(c))}">加一筆欠款</button>
                   ${monthlyBtn(c)}
                   <button type="button" class="btn btn-secondary btn-xs" data-settle="${esc(custId(c))}">已結清</button></td></tr>`;
-        const rows = GROUPS.flatMap((g) => {
+        const shown = new Set(list);
+        const late = [...overdue.values()].map((o) => o.debtor).filter((c) => shown.has(c)); // 保留欠最久在前的順序
+        const lateRows = late.length ? [
+            `<tr class="ac-group-row is-overdue-head"><td colspan="6">${groupHead('table', 'overdue', late)}</td></tr>`,
+            ...(ui.table.overdue ? [] : late.map((c) => row(c, true))),
+        ] : [];
+        const rows = [...lateRows, ...GROUPS.flatMap((g) => {
             const part = byGroup(g.key);
             if (!part.length) return [];
             const head = `<tr class="ac-group-row${g.key === 'one' ? ' is-light' : ''}"><td colspan="6">${groupHead('table', g.key, part)}</td></tr>`;
-            return ui.table[g.key] ? [head] : [head, ...part.map(row)];
-        });
+            return ui.table[g.key] ? [head] : [head, ...part.map((c) => row(c))];
+        })];
         $('tbody').innerHTML = rows.length
             ? rows.join('')
             : `<tr><td colspan="6" class="ac-empty">${result.months.length

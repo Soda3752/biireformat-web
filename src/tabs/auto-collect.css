@@ -79,6 +79,13 @@
 
 .auto-collect .ac-table tbody tr:last-child td { border-bottom: none; }
 .auto-collect .ac-table tr.is-done td { opacity: 0.45; }
+
+/* 超過 2 個月未付款：總表的紅色標記（分組列見 .is-overdue-head） */
+.auto-collect tr.is-overdue .ac-warn-tag { white-space: nowrap; }
+.auto-collect .ac-table tr.is-overdue { background: var(--color-danger-soft); }
+.auto-collect .ac-table tr.is-overdue td:first-child { box-shadow: inset 3px 0 0 var(--color-danger); }
+.auto-collect .ac-table tr.is-overdue td:nth-child(-n+2) b { color: var(--color-danger); }
+
 .auto-collect .ac-num { text-align: right; white-space: nowrap; }
 .auto-collect .ac-periods { white-space: nowrap; }
 .auto-collect .ac-partial { color: var(--color-warning); }
@@ -438,6 +445,24 @@
 .auto-collect .ac-group-row.is-light td {
     background: var(--color-surface-hover);
     color: var(--color-text-secondary);
+}
+
+.auto-collect .ac-group-row.is-overdue-head td {
+    background: var(--color-danger-soft);
+    color: var(--color-danger);
+}
+
+/* 深色模式的底是深紅，紅字會看不清楚，改用淺紅字 */
+[data-theme='dark'] .auto-collect .ac-group-row.is-overdue-head td,
+[data-theme='dark'] .auto-collect .ac-table tr.is-overdue td:nth-child(-n+2) b,
+[data-theme='dark'] .auto-collect tr.is-overdue :is(.ac-warn-tag, .ac-note, .ac-periods-count) {
+    color: #fecaca;
+}
+
+.auto-collect .ac-group-note {
+    margin-left: var(--space-3);
+    font-size: var(--font-size-xs);
+    font-weight: normal;
 }
 
 .auto-collect .ac-msg-group {

@@ -32,7 +32,9 @@ import {
     linePicks,
     extractLegacyRules,
     migrateLegacyRules,
+    monthsSince,
     normalizeMarks,
+    overdueDebtors,
     removeManualDebt,
     setMessageEdit,
     setMonthly,
@@ -1170,7 +1172,7 @@ describe.skipIf(![7, 8, 9, 10].every((m) => existsSync(DL(m))))('實際對帳檔
 describe('畫面狀態（各組收合）', () => {
     test('預設全部收起，總表與訊息區各自獨立、每次回傳新物件', () => {
         const p = defaultUiPrefs();
-        expect(p.table).toEqual({four: true, three: true, two: true, monthly_due: true, one: true, settled: true});
+        expect(p.table).toEqual({overdue: true, four: true, three: true, two: true, monthly_due: true, one: true, settled: true});
         expect(p.messages).toEqual(p.table);
         expect(p.table).not.toBe(p.messages);
         p.table.two = false;
@@ -1306,6 +1308,8 @@ describe('篩選時全展開', () => {
         expect(Object.values(e.table).every((v) => v === false)).toBe(true);
         expect(Object.values(e.messages).every((v) => v === false)).toBe(true);
         expect(p.table.two).toBe(true);
+        expect(e.table.overdue).toBe(false);
+        expect(Object.values(p.table).every((v) => v === true)).toBe(true); // 預設全部收起，含「超過2個月未付款」
     });
 });
 
@@ -1514,5 +1518,53 @@ describe('只有下期帳單的客人自動視為月結', () => {
         const c = find(lowerOnly(), '4073', off);
         expect([c.monthly, c.monthly_auto, c.lines.map((i) => i.period)]).toEqual([false, true, ['8月下期', '9月下期']]);
         expect(setMonthly(off, c, true).monthly).toEqual({});
+    });
+});
+
+describe('超過 2 個月未付款', () => {
+    const DEC = new Date(2026, 11, 23);
+    const over = (h: History, today = DEC, marks = emptyMarks()) =>
+        overdueDebtors(compute(h, marks, {}, today).customers, today).map((o) => [o.debtor.code, o.oldest_key, o.months, o.debtor.total]);
+
+    test('12 月時：10 月（剛好 2 個月）算、11 月（1 個月）不算；只欠一期也抓到', () => {
+        const h = hist({'2026-10': {上: [owe('1001', '甲', 100)]}, '2026-11': {上: [owe('1002', '乙', 200)]}});
+        expect(compute(h, emptyMarks(), {}, DEC).light.map((c) => c.code)).toContain('1001');
+        expect(over(h)).toEqual([['1001', '2026-10', 2, 100]]);
+    });
+
+    test('只看月份不看日期：12/1 與 12/31 結果一樣，11/30 還不算', () => {
+        const h = hist({'2026-10': {下: [owe('1001', '甲', 100)]}});
+        expect(over(h, new Date(2026, 11, 1))).toHaveLength(1);
+        expect(over(h, new Date(2026, 11, 31, 23, 59))).toHaveLength(1);
+        expect(over(h, new Date(2026, 10, 30))).toEqual([]);
+    });
+
+    test('只欠一期的老帳，之後每月都付清或沒叫貨也抓得到；合計含較新的欠款，欠最久的排前面', () => {
+        const h = hist({
+            '2026-07': {上: [owe('1001', '甲', 100)]},
+            '2026-09': {上: [owe('1002', '乙', 300), ['1003', '丙', 50, 50]]},
+            '2026-11': {上: [owe('1002', '乙', 40), ['1003', '丙', 60, 60]]},
+        });
+        expect(over(h)).toEqual([['1001', '2026-07', 5, 100], ['1002', '2026-09', 3, 340]]);
+    });
+
+    test('跨年：1 月時去年 11 月或更早算，去年 12 月不算', () => {
+        const h = hist({'2025-12': {上: [owe('1000', '子', 110)]}, '2026-11': {上: [owe('1001', '甲', 100)]}, '2026-12': {上: [owe('1002', '乙', 200)]}});
+        expect(over(h, new Date(2027, 0, 5))).toEqual([['1000', '2025-12', 13, 110], ['1001', '2026-11', 2, 100]]);
+        expect(monthsSince('2026-12', new Date(2027, 1, 1))).toBe(2);
+    });
+
+    test('已結清不算；只結清老的那期就改看剩下最早的；取消後恢復', () => {
+        const h = hist({'2026-09': {上: [owe('1001', '甲', 100)]}, '2026-11': {上: [owe('1001', '甲', 200)]}});
+        const c = compute(h, emptyMarks(), {}, DEC).customers[0];
+        const partial = settleDebtor(emptyMarks(), c, '', DEC, ['2026-09|上']);
+        expect(compute(h, partial, {}, DEC).customers).toHaveLength(1);
+        expect(over(h, DEC, partial)).toEqual([]);
+        expect(over(h, DEC, settleDebtor(emptyMarks(), c, '', DEC, ['2026-11|上']))).toEqual([['1001', '2026-09', 3, 100]]);
+        expect(over(h, DEC, unsettle(partial, partial.settled[0].id))).toEqual([['1001', '2026-09', 3, 300]]);
+    });
+
+    test('已付清、扣手續費 15 元不算', () => {
+        expect(over(hist({'2026-08': {上: [['1001', '甲', 1000, 1000], ['1002', '乙', 1000, 985]]}}))).toEqual([]);
     });
 });
