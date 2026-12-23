@@ -25,6 +25,7 @@ import {
     parseStatement,
     unmatchedReceipts,
 } from './statement-parser';
+import {parseCredit} from '@/domain/overpay-memo';
 import {closingFor, DEFAULT_TEMPLATES, type MessageTemplates} from './templates';
 
 export const FEE = 15;
@@ -751,7 +752,7 @@ export function compute(history: History, marks: Marks = emptyMarks(), legacy: L
     }
 
     type Cust = Pick<Debtor, 'code' | 'name' | 'items' | 'notes' | 'info' | 'monthly_auto' | 'monthly_auto_reason'>
-        & {noteMonths: string[]; infoMonths: string[]; upper: boolean; lowerMonths: Set<string>};
+        & {noteMonths: string[]; infoMonths: string[]; upper: boolean; lowerMonths: Set<string>; creditFrom: Set<string>};
     const custs = new Map<string, Cust>();
     // 被排除的欠款：客人鍵 → {手動：標記 id → 期別；自動：期別}
     const settledBy = new Map<string, {manual: Map<string, DebtItem[]>; auto: DebtItem[]}>();
@@ -765,7 +766,7 @@ export function compute(history: History, marks: Marks = emptyMarks(), legacy: L
                 }
                 if (!custs.has(ckey)) {
                     custs.set(ckey, {code: rec.code || (/^\d+$/.test(ckey) ? ckey : ''), name: rec.name, items: [], notes: [], noteMonths: [], info: [], infoMonths: [], monthly_auto: false,
-                        monthly_auto_reason: null, upper: false, lowerMonths: new Set()});
+                        monthly_auto_reason: null, upper: false, lowerMonths: new Set(), creditFrom: new Set()});
                 }
                 const c = custs.get(ckey)!;
                 const note = (text: string): void => {
@@ -785,7 +786,10 @@ export function compute(history: History, marks: Marks = emptyMarks(), legacy: L
                 const {amt, paid} = rec;
                 if (amt <= 0) continue;
                 const label = periodLabel(k, half, multiYear);
-                const short = amt - (paid ?? 0);
+                // 前面期別多付抵掉的部分（對帳 2.0 備註「11下多付688抵扣」）視為已付
+                const credit = parseCredit(rec.memo);
+                credit.pers.forEach((x) => c.creditFrom.add(x));
+                const short = amt - (paid ?? 0) - credit.amount;
                 const owed = short > FEE ? short : 0;
                 const um = unmatchedReceipts(rec);
                 if (owed) {
@@ -858,7 +862,10 @@ export function compute(history: History, marks: Marks = emptyMarks(), legacy: L
 
     const customers: Debtor[] = [];
     for (const c0 of custs.values()) {
-        const {noteMonths, infoMonths, upper: _u, lowerMonths: _l, ...c} = c0;
+        const {noteMonths, infoMonths, upper: _u, lowerMonths: _l, creditFrom, ...c} = c0;
+        // 多收的部分已拿去抵後面期別的，說明改寫清楚
+        c.info = c.info.map((x) => x.replace(/(\d+)月([上下])期 多收 ([\d,]+) 元（未拿來抵其他期）$/, (m, mon: string, half: string, n: string) =>
+            (creditFrom.has(`${mon}${half}`) ? `${mon}月${half}期 多收 ${n} 元（已拿來抵後面的期別）` : m)));
         if (!c.items.length) continue;
         const monthly = marks.monthly?.[customerKey(c)] ?? c.monthly_auto;
         // 月結客人還沒結完的月份：期別算未到期（不算欠款、不算期數、不進訊息），相關注意事項也一併拿掉

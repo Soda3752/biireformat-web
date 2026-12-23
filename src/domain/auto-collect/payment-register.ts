@@ -7,6 +7,7 @@
  */
 
 import {compute, customerKey, FEE, type History, type Marks, periodKey, unsettledPeriods} from '@/domain/auto-collect/ledger';
+import {parseCredit} from '@/domain/overpay-memo';
 import type {Half} from '@/domain/auto-collect/statement-parser';
 import type {PaymentEntry} from '@/domain/auto-reconcile-engine';
 
@@ -81,7 +82,7 @@ export function registerCustomers(history: History, marks: Marks, today: Date = 
                 if ((rec.memo ?? '').split('；').some((x) => x.trim() === '月')) c.monthlyMemo = true;
                 if (unsettled.has(`${k}|${half}`) || rec.amt <= 0) continue;
                 const paid = rec.paid ?? 0;
-                const owed = rec.amt - paid;
+                const owed = rec.amt - paid - parseCredit(rec.memo).amount;
                 if (owed <= FEE) continue;
                 const who = rec.code || rec.name; // 同 compute 記已結清時用的鍵
                 if (marks.settled.some((x) => (x.customer === who || x.customer === ckey) && x.keys.includes(periodKey({month_key: k, half})))) continue;

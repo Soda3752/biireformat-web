@@ -20,9 +20,12 @@ import type ExcelJS from 'exceljs';
 import type {BankInfo} from '@/domain/models/bank-info';
 import {toHalfWidth} from '@/domain/models/bank-info';
 import {findMatchesFromCandidates} from '@/domain/bank-match-service';
+import {creditMemo, parseCredit} from '@/domain/overpay-memo';
 import {POST_OFFICE_MARK} from '@/readers/trans-record-reader';
 
 export const FEE = 15;
+/** 金額不符時，入帳比未收期別合計多這個金額以內，列為「多付」請使用者確認。 */
+export const OVERPAY_MAX = 30;
 export const RESULT_SHEET = '銀行對帳結果';
 /** 使用者確認「這是新客戶（清單沒有）」時的標記：照打的名字存，不做模糊比對。 */
 export const NEW_CUSTOMER_FLAG = '已確認（新客戶）';
@@ -79,6 +82,8 @@ export interface PeriodCell {
     paidDate?: string;
     /** 明細上原本的備註欄文字（收款日右邊那格；漏付掃描用來略過已標「已補付」的期別）。 */
     memo?: string;
+    /** 備註記著「X多付N抵扣」：這期有 N 元由前面期別的多付抵掉，不算欠款。 */
+    credit?: number;
 }
 
 export interface StmtCustomer {
@@ -157,6 +162,16 @@ export interface ReconcileEntry extends BankEntry {
     manualMulti?: boolean;
     /** 引擎自動寫進回填期別備註欄的字（例：含補上期少付64）。 */
     autoMemo?: string[];
+    /** autoMemo 要寫在哪一期；沒有就寫在最後一期。 */
+    autoMemoPer?: string;
+    /** 金額不符但差額說得通（多付 30 元內、前面期別多付抵扣）的可能：等使用者確認；只有一種時已放在 alloc。 */
+    adjusts?: AdjustOption[];
+    /** 沒列出來的可能數量。 */
+    adjustMore?: number;
+    /** 使用者確認（或只有一種、待確認）採用的那一種。 */
+    adjust?: AdjustOption;
+    /** 金額不符：使用者按了「回填」照勾的期別填（沒填原因備註也算）。 */
+    filled?: boolean;
     /**
      * 同客戶多筆加總才對上明細：noteShares＝這一筆實際填進各期的金額（與 alloc 的期別同序，沒碰到的期別為 0）；
      * feeHere＝手續費算在這一筆（整組只算一次，落在最後一期有填到的那筆）。
@@ -172,6 +187,29 @@ export interface ReconcileEntry extends BankEntry {
     notThis?: { names: string[]; src: string };
     /** 已紀錄：明細上已回填過這筆入帳的各期（實收金額、收款日）。 */
     recorded?: PaidDup[];
+}
+
+/** 金額不符的一種合理解釋：over＝多付幾元；credit＝前面期別多付，這次扣掉才付。 */
+export interface AdjustPick {
+    kind: 'over' | 'credit';
+    code: string;
+    /** 回填的期別（由舊到新）。 */
+    run: string[];
+}
+
+export interface AdjustOption extends AdjustPick {
+    /** 多付／抵扣的金額。 */
+    amount: number;
+    /** 各期回填的實收金額（與 run 同序）。 */
+    shares: number[];
+    /** 差額所在的期別（備註寫在這期）。 */
+    per: string;
+    /** 寫進明細備註欄的字。 */
+    memo: string;
+    /** 說明文字（例：多付 30 元、11下多付 688 抵扣）。 */
+    text: string;
+    /** 挑選按鈕文字。 */
+    label: string;
 }
 
 /** 自動配對的依據（可按「不是這家」取消這一筆的配對）；已確認、金額推測不算。 */
@@ -496,10 +534,12 @@ export function readStmt(wb: ExcelJS.Workbook, month: number): StmtData {
                 const paidDate = mdOf(cellVal(row.getCell(b.date)));
                 const memoV = cellVal(row.getCell(b.date + 1));
                 const memo = typeof memoV === 'string' ? memoV.trim() : '';
+                const credit = parseCredit(memo).amount;
                 out[key].p[`${month}${half}`] = {
                     sheet: ws.name, row: r, col: b.name, amt: Math.round(amt), amtCol: b.amt, paidCol: b.paid, dateCol: b.date,
                     ...(typeof paid === 'number' && paid > 0 ? {paid: Math.round(paid), ...(paidDate ? {paidDate} : {})} : {}),
                     ...(memo ? {memo} : {}),
+                    ...(credit ? {credit} : {}),
                 };
             }
         }
@@ -606,6 +646,10 @@ export interface ReconcileInput {
      * 只影響這一筆，末五碼對照不變。這筆另有本次逐筆確認（rowMemory）或帳號已確認時照確認的。
      */
     rowNotThis?: Record<number, true>;
+    /** 使用者確認的「多付／抵扣」（以 idx 為鍵）：這次仍算得出同一種才套用。 */
+    rowAdjust?: Record<number, AdjustPick>;
+    /** 金額不符按了「回填」（以 idx 為鍵）：照 rowNotePeriods（或預設期別）回填，不必填原因備註。 */
+    rowFill?: Record<number, true>;
     done?: Set<string>;
 }
 
@@ -674,7 +718,9 @@ function calcShortfalls(results: ReadonlyArray<ReconcileEntry>, cust: Record<str
         const p = cust[code].p[per];
         const actual = (p.paid ?? 0) + lst.reduce((t, x) => t + x.share, 0);
         const fee = lst.reduce((t, x) => t + x.fee, 0);
-        const diff = p.amt - actual - fee;
+        // 前面期別多付抵掉的部分視為已付
+        const credit = (p.credit ?? 0) + lst.reduce((t, x) => t + (x.r.adjust?.kind === 'credit' && x.r.adjust.per === per ? x.r.adjust.amount : 0), 0);
+        const diff = p.amt - actual - fee - credit;
         if (diff <= 0) continue;
         const notes = lst.map((x) => x.r.userNote).filter((x): x is string => !!x);
         const word = notes.some((n) => SHORT_WORDS.test(n));
@@ -735,6 +781,8 @@ function calcMissed(
             if (handledNote.has(code + '|' + q)) continue;
             if (shortfalls.some((sf) => sf.code === code && sf.nextPer === q)) continue;
             if (pending.some((r) => r.notePeriods?.includes(q))) continue;
+            // 還在等使用者挑是哪一種多付／抵扣的期別
+            if (results.some((r) => !r.adjust && r.adjusts?.some((a) => a.code === code && a.run.includes(q)))) continue;
             const later = paidPers.filter((per) => order(per) > order(q));
             if (!later.length) continue;
             const m: Missed = {code, per: q, amt: info.amt, paidPer: later[0]};
@@ -775,6 +823,8 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
     const rowMulti = input.rowMulti ?? {};
     const rowPeriod = input.rowPeriod ?? {};
     const rowNotThis = input.rowNotThis ?? {};
+    const rowAdjust = input.rowAdjust ?? {};
+    const rowFill = input.rowFill ?? {};
     const done = input.done ?? new Set<string>();
     if (input.stmts.length === 0) throw new Error('沒有月結明細');
 
@@ -1004,11 +1054,13 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
 
     /**
      * 一期可對的金額：未收＝明細金額；已收過（實收金額 > 0）＝明細金額但標為已收過；
-     * 部分付款（實收 < 明細）另可對差額＝補付尾款，不算已收過。
+     * 部分付款（實收 < 明細）另可對差額＝補付尾款，不算已收過；差額已由前面期別多付抵掉的視為付清。
      */
-    const amtsOf = (c: PeriodCell): Array<{ v: number; stale: boolean }> => (!c.paid
-        ? [{v: c.amt, stale: false}]
-        : [...(c.paid < c.amt ? [{v: c.amt - c.paid, stale: false}] : []), {v: c.amt, stale: true}]);
+    const amtsOf = (c: PeriodCell): Array<{ v: number; stale: boolean }> => {
+        if (!c.paid) return [{v: c.amt, stale: false}];
+        const due = c.amt - c.paid - (c.credit ?? 0);
+        return [...(due > 0 ? [{v: due, stale: false}] : []), {v: c.amt, stale: true}];
+    };
 
     /**
      * 單一客戶依金額找期別：優先所有期別都還沒收款、也還沒被本次其他入帳對到的組合；
@@ -1119,6 +1171,81 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
     const multiOptionsOf = (codes: ReadonlyArray<string>, date: string): MultiOption[] => codes.map((code) => ({
         code, name: cust[code].name, periods: openPers(code, date).map((per) => ({per, amt: cust[code].p[per].amt})),
     }));
+    /**
+     * 前面期別多付、還沒被抵用的金額（只算 before 那期以前的多付），由舊到新。
+     * 實收含本次已確認的回填；少付（超過手續費）與備註記著的抵扣都先從最舊的多付扣掉，避免重複抵。
+     */
+    function openCredits(code: string, before: string): Array<{ per: string; left: number }> {
+        const p = cust[code].p;
+        const now = new Map<string, { paid: number; credit: number; fee: number }>();
+        for (const [k, lst] of collectFills(results, cust)) {
+            const cut = k.lastIndexOf('|');
+            if (k.slice(0, cut) !== code) continue;
+            const per = k.slice(cut + 1);
+            // 還沒確認的回填：多付不能拿來抵，但它用掉的抵扣要先保留
+            const ok = lst.filter((x) => x.r.status === 'OK');
+            now.set(per, {
+                paid: ok.reduce((t, x) => t + x.share, 0),
+                credit: lst.reduce((t, x) => t + (x.r.adjust?.kind === 'credit' && x.r.adjust.per === per ? x.r.adjust.amount : 0), 0),
+                fee: ok.reduce((t, x) => t + x.fee, 0),
+            });
+        }
+        const over: Array<{ per: string; left: number }> = [];
+        let used = 0;
+        for (const per of PERIODS) {
+            const c = p[per];
+            if (!c || c.amt <= 0) continue;
+            const n = now.get(per);
+            const paid = (c.paid ?? 0) + (n?.paid ?? 0);
+            const credit = (c.credit ?? 0) + (n?.credit ?? 0);
+            const diff = paid ? paid + (n?.fee ?? 0) - c.amt : 0;
+            if (diff > 0 && PERIODS.indexOf(per) < PERIODS.indexOf(before)) over.push({per, left: diff});
+            const short = diff < -FEE && !c.memo?.includes('手續費') ? -diff : 0;
+            used += Math.max(short, credit);
+        }
+        for (const o of over) {
+            const take = Math.min(o.left, used);
+            o.left -= take;
+            used -= take;
+        }
+        return over.filter((o) => o.left > 0);
+    }
+
+    /** 金額不符的入帳：列出「多付 1～30 元」與「前面期別多付抵扣（完全相等）」的可能，依偏好排序。 */
+    function adjustOptions(r: ReconcileEntry, code: string): AdjustOption[] {
+        const p = cust[code].p;
+        const taken = new Set(results.filter((x) => x !== r && (x.status === 'OK' || x.status === '需確認'))
+            .flatMap((x) => x.alloc.flatMap(([cd, run]) => (cd === code ? run : []))));
+        const open = new Set(openPers(code, r.date).filter((k) => p[k].amt > 0 && !taken.has(k)));
+        const out: Array<{ k: number[]; o: AdjustOption }> = [];
+        const lab = (run: string[], text: string): string => `${fmtAlloc([[code, run]])}（${text}）`;
+        for (const run of RUNS) {
+            if (!run.every((x) => open.has(x))) continue;
+            const amts = run.map((x) => p[x].amt);
+            const diff = r.amt - amts.reduce((t, v) => t + v, 0);
+            if (diff > 0 && diff <= OVERPAY_MAX) {
+                const text = `多付 ${diff} 元`;
+                out.push({k: [pref(run), 0], o: {
+                    kind: 'over', code, run, amount: diff, per: run[run.length - 1], memo: `多付${diff}`, text, label: lab(run, text),
+                    shares: amts.map((v, i) => (i === amts.length - 1 ? v + diff : v)),
+                }});
+            } else if (diff < 0) {
+                const src = openCredits(code, run[0]);
+                if (src.reduce((t, x) => t + x.left, 0) !== -diff) continue;
+                // 抵在最後面、金額夠抵的那一期（抵完要還有實收，才記得到收款日）
+                const at = amts.map((v) => v > -diff).lastIndexOf(true);
+                if (at < 0) continue;
+                const pers = src.map((x) => x.per);
+                const text = `${pers.join('、')}多付 ${(-diff).toLocaleString()} 抵扣`;
+                out.push({k: [pref(run), 1], o: {
+                    kind: 'credit', code, run, amount: -diff, per: run[at], memo: creditMemo(pers, -diff), text, label: lab(run, text),
+                    shares: amts.map((v, i) => (i === at ? v + diff : v)),
+                }});
+            }
+        }
+        return out.sort((a, b) => cmpArr(a.k, b.k)).map((x) => x.o);
+    }
+
     /** 已收過期別的說明資料。 */
     const dupOf = (code: string, pers: ReadonlyArray<string>): PaidDup[] => pers.map((per) => {
         const c = cust[code].p[per];
@@ -1549,6 +1676,10 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         r.note = `${memoTxt}${fillTxt}；原本對到的 ${dupTxt}`;
         pers.forEach((k) => used.add(code + '|' + k));
     }
+    // 已按「回填」的期別先保留，其他金額不符的預設期別不要又指到同一期
+    for (const r of results) {
+        if (r.status === '金額不符' && rowFill[r.idx]) rowNotePeriods[r.idx]?.forEach((k) => used.add(r.alloc[0][0] + '|' + k));
+    }
     for (const r of results) {
         if (r.status !== '金額不符') continue;
         const code = r.alloc[0][0];
@@ -1559,17 +1690,26 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         r.periodOptions = opts;
         r.notePeriods = want.length ? want : [def];
         const memo = rowNotes[r.idx]?.trim();
-        if (!memo) continue;
-        r.userNote = memo;
         const pers = r.notePeriods;
         // 多期：前面各期填明細金額，差額落在最後一期
         const before = pers.slice(0, -1).reduce((t, k) => t + cust[code].p[k].amt, 0);
         const last = r.amt - before;
+        if (last <= 0) r.noteError = `勾了 ${pers.join('、')} 共${pers.length}期，前${pers.length - 1}期明細合計 ${before.toLocaleString()} 已超過入帳 ${r.amt.toLocaleString()}，請少勾幾期`;
+        // 填了原因備註，或按了「回填」才填進明細
+        if (!memo && !rowFill[r.idx]) continue;
+        if (memo) r.userNote = memo;
+        const memoTxt = memo ? `備註：${memo}；` : '';
         if (last <= 0) {
-            r.noteError = `勾了 ${pers.join('、')} 共${pers.length}期，前${pers.length - 1}期明細合計 ${before.toLocaleString()} 已超過入帳 ${r.amt.toLocaleString()}，請少勾幾期`;
-            r.note = `備註：${memo}；${r.note}`;
+            r.note = memoTxt + r.note;
             continue;
         }
+        if (rowFill[r.idx]) r.filled = true;
+        // 沒填原因：備註自動寫最後一期的實際差額
+        const lastCell = cust[code].p[pers[pers.length - 1]];
+        const sameFill = (collectFills(results, cust).get(code + '|' + pers[pers.length - 1]) ?? []).reduce((t, x) => t + x.share, 0);
+        const gap = (lastCell.paid ?? 0) + (lastCell.credit ?? 0) + sameFill + last - lastCell.amt;
+        const gapTxt = gap ? `${gap > 0 ? '多付' : '少付'}${Math.abs(gap)}` : '';
+        if (!memo && gapTxt) r.autoMemo = [gapTxt];
         r.noteShares = [...pers.slice(0, -1).map((k) => cust[code].p[k].amt), last];
         r.status = 'OK';
         r.alloc = [[code, pers]];
@@ -1577,7 +1717,7 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
         const fillTxt = pers.length > 1
             ? '回填 ' + pers.map((k, i) => `${k} ${r.noteShares![i].toLocaleString()}`).join('、')
             : `回填 ${pers[0]}`;
-        r.note = `備註：${memo}；${fillTxt}；${r.note}`;
+        r.note = `${memoTxt}${fillTxt}${!memo && gapTxt ? `（${gapTxt}）` : ''}；${r.note}`;
     }
 
     // ---------- 少付／要補：自動帶到下一期
@@ -1614,6 +1754,41 @@ export function reconcile(input: ReconcileInput): AutoReconcileResult {
             break;
         }
     }
+    // ---------- 金額不符但差額說得通：多付 30 元內、前面期別多付抵扣
+    // 放在所有既有規則之後，只看到這裡仍是「金額不符」的；一律先列「需確認」，使用者確認了才算 OK
+    for (const r of results) {
+        // 支票只認完全相等；記為現付的帳號由使用者自己選期別
+        if (r.status !== '金額不符' || r.userNote || rowFill[r.idx] || r.cash || isChequeKind(r.kind)) continue;
+        const code = r.alloc[0][0];
+        const opts = adjustOptions(r, code);
+        if (!opts.length) continue;
+        const want = rowAdjust[r.idx];
+        const picked = want && canon(want.code) === code
+            ? opts.find((o) => o.kind === want.kind && o.run.join() === want.run.join()) : undefined;
+        const use = picked ?? (opts.length === 1 ? opts[0] : undefined);
+        delete r.periodOptions;
+        delete r.notePeriods;
+        delete r.noteError;
+        r.status = picked ? 'OK' : '需確認';
+        // 帳號早就確認過的也要再按一次：確認的是這筆的期別與金額
+        r.confirmed = !!picked;
+        r.adjusts = opts.slice(0, GUESS_LIMIT);
+        if (opts.length > GUESS_LIMIT) r.adjustMore = opts.length - GUESS_LIMIT;
+        if (!use) {
+            r.note = `金額跟明細不同，有 ${opts.length} 種可能，請挑一種：${r.adjusts.map((o) => o.label).join('、')}${r.adjustMore ? '…等' : ''}`;
+            continue;
+        }
+        r.adjust = use;
+        r.alloc = [[code, use.run]];
+        r.noteShares = use.shares;
+        r.autoMemo = [use.memo];
+        r.autoMemoPer = use.per;
+        r.who = fmtAlloc(r.alloc);
+        const others = opts.filter((o) => o !== use);
+        r.note = `${use.text}；回填 ${use.run.map((k, i) => `${k} ${use.shares[i].toLocaleString()}`).join('、')}`
+            + (others.length ? `；其他可能：${others.slice(0, GUESS_LIMIT).map((o) => o.label).join('、')}` : '');
+    }
+
     // 2) 重算（補足的不再提醒），在對應入帳列寫說明
     const shortfalls = calcShortfalls(results, cust);
     const byIdx = new Map(results.map((r) => [r.idx, r]));
@@ -2012,8 +2187,8 @@ export function writeBack(wbs: Record<number, ExcelJS.Workbook>, latestMonth: nu
             ...(n > 1 ? [{text: `${n}筆`}] : []),
             ...(ok ? [] : [{text: '待確認'}]),
             ...[...new Set(lst0.map((x) => x.r.userNote).filter((x): x is string => !!x))].map((text) => ({text, red: true})),
-            // 含補上期少付：寫在補收那筆入帳的最後一期（下期）
-            ...lst0.filter((x) => x.r.autoMemo && x.r.alloc[x.r.alloc.length - 1][1].slice(-1)[0] === per)
+            // 含補上期少付、多付、抵扣：寫在差額所在的那期（預設最後一期）
+            ...lst0.filter((x) => x.r.autoMemo && (x.r.autoMemoPer ?? x.r.alloc[x.r.alloc.length - 1][1].slice(-1)[0]) === per)
                 .flatMap((x) => x.r.autoMemo!).map((text) => ({text})),
         ];
         ec.value = md(lst0[lst0.length - 1].r.date);

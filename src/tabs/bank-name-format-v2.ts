@@ -19,6 +19,7 @@ import {
 } from '../infra/folder-save';
 
 import type {
+    AdjustPick,
     AcctRow,
     AutoReconcileResult,
     AutoReconcileStatus,
@@ -52,6 +53,7 @@ import {
     writeBack,
 } from '@/domain/auto-reconcile-engine';
 import {getBankInfos, loadBankInfos} from '@/domain/bank-info-loader';
+import {confirmedTag, fillLabel, okLabel} from '@/domain/reconcile-labels';
 import {addConfirmedLastFive, removeConfirmedLastFive} from '@/domain/reconcile-lastfive-sync';
 import {restoreExternalLinks} from '@/domain/xlsx-external-links';
 import {localSettings} from '@/infra/local-settings-store';
@@ -212,6 +214,8 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
           <p class="auto-recon-help">
             「需確認」的請核對：對的按「✓ 正確」；不對就在框裡輸入正確客戶（可從清單選），或選「現付店家」。
             叫貨時直接付款、不屬於任何一期的，按「現付（不歸期別）」：這筆算已對上、不回填明細，之後這個帳號的入帳都自動當現付；改回月結按「取消」。
+            「金額不符」的列，「✓ 是這家（金額還沒填）」只記住帳號是哪一家；要填進明細請勾期別後按「✓ 回填」，差額落在最後一期，原因備註選填（沒填就自動寫差額，例：多付30、少付50）。
+            已知客戶多付 30 元以內，或前面期別多付、這次扣掉才付（例：11下多付 688 抵扣），會列為「需確認」並寫出要回填的期別與金額：按一次「✓ 正確」就記住帳號並回填；有好幾種可能就從「是哪一種？」挑。支票不適用。
             金額只對得上明細「已收過款」的那期時，會列為「需確認」並寫出那期的實收金額與收款日：通常是付別期，勾要回填的期別後按「✓ 回填」（可填原因備註）；真的是補付同一期就按「✓ 正確（疊加）」。
             若那幾期的收款日就是這筆入帳的日期、實收合計也剛好等於入帳金額（重新上傳已回填過的明細），會標「已紀錄」排在最後：不用確認、不重複回填，也會記在下載的「銀行對帳結果」表，下次接續時略過。
             一個帳號對到多家店時，會試各店連續 1～4 期未收的期別合起來（可扣手續費 15/30）：只有一組對得上就自動對上；好幾組都對得上就從「是哪一組？」挑；都對不上（或想改）就按「手動選各店期別」，勾每家店付哪幾期，差額是 0、-15、-30 可直接確認，其他差額要填原因備註。確認後會記住這個帳號對應這幾家店。
@@ -269,6 +273,12 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
     let rowCashMode: Record<number, 'cash' | 'period'> = {};
     /** 依金額推測、使用者確認（或從候選挑）的客戶期別：只記本次對帳 */
     let rowPick: Record<number, GuessPick> = {};
+    /** 金額不符但差額說得通（多付、前期多付抵扣），使用者確認的那一種：只記本次對帳 */
+    let rowAdjust: Record<number, AdjustPick> = {};
+    /** 確認多付／抵扣時才第一次記住帳號的列：取消時帳號也一起忘掉 */
+    let adjustNew = new Set<number>();
+    /** 金額不符按了「✓ 回填」的列：只記本次對帳 */
+    let rowFill: Record<number, true> = {};
     /** 金額只對得上已收過款的期別：使用者選照勾的期別回填（pick）或照原期別疊加（stack）：只記本次對帳 */
     let rowPaidChoice: Record<number, 'pick' | 'stack'> = {};
     /** 多家店合併：使用者確認的各店期別：只記本次對帳 */
@@ -689,6 +699,8 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                 rowNotePeriods,
                 rowCashMode,
                 rowPick,
+                rowAdjust,
+                rowFill,
                 rowPaidChoice,
                 rowMulti,
                 rowPeriod,
@@ -837,7 +849,26 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
             const paidOpen = !!x.paidDup && !x.paidChoice;
             // 已紀錄：明細已回填過這筆，不用確認、不給其他處理按鈕
             const isRec = x.status === '已紀錄';
-            const canOk = x.custNames.length === 1 && !x.confirmed && !paidOpen && !isRec;
+            // 多付／抵扣有好幾種可能時不給「✓ 正確」，要從「是哪一種？」挑
+            const canOk = x.custNames.length === 1 && !x.confirmed && !paidOpen && !isRec && !(x.adjusts && !x.adjust);
+            const adjustPicker = x.adjusts && !x.adjust
+                ? `<div class="auto-recon-period" role="group" aria-label="從多付或抵扣的可能挑一種">
+                    <span class="auto-recon-sub">是哪一種？</span>
+                    ${x.adjusts.map((a, ai) => `<button type="button" class="auto-recon-period-chip"
+                                    data-adjust="${x.idx}" data-adjust-i="${ai}">${escapeHtml(a.label)}</button>`).join('')}
+                    ${x.adjustMore ? `<span class="auto-recon-sub">還有 ${x.adjustMore} 種沒列出</span>` : ''}
+                   </div>`
+                : '';
+            // 金額不符：照勾的期別回填，原因備註可不填
+            const fillAct = x.filled
+                ? `<span class="reconcile-status-pill is-matched">✓ 已回填</span>
+                   <button type="button" class="btn btn-secondary btn-xs" data-fill-undo="${x.idx}" title="取消這次的回填，恢復成金額不符">取消回填</button>`
+                : x.status === '金額不符' && x.notePeriods
+                    ? `<button type="button" class="btn btn-primary btn-xs" data-fill="${x.idx}" ${x.noteError ? 'disabled' : ''}
+                               title="照勾的期別填實收金額與收款日，差額落在最後一期；沒填原因備註就自動寫差額">${escapeHtml(fillLabel(x.notePeriods,
+                        x.notePeriods.filter((k) => r.cust[x.alloc[0][0]].p[k]?.paid)))}</button>`
+                    : '';
+            const okTag = confirmedTag(x);
             // 多家店合併自動對上的（只有一組解）：按「✓ 正確」記住這個帳號對應這幾家店
             const canOkMulti = x.alloc.length > 1 && x.alloc.every(([, run]) => run.length) && !x.confirmed && !paidOpen && !x.multiAlts && !isRec;
             const multiShown = isMultiOpen(x);
@@ -870,12 +901,12 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                 : '';
             const memoInput = (x.status === '金額不符' || x.cash === 'ok' || x.special || canSpecial || canCheque || (paidOpen && x.alloc.length === 1)) && !x.userNote
                 ? `<input class="reconcile-search-input auto-recon-fix auto-recon-memo"
-                          placeholder="${x.status === '金額不符' ? '原因備註（例：扣30手續費）' : paidOpen ? '原因備註（選填，例：付成上期金額）' : '備註（選填）'}"
+                          placeholder="${x.status === '金額不符' ? '原因備註（選填，例：扣30手續費）' : paidOpen ? '原因備註（選填，例：付成上期金額）' : '備註（選填）'}"
                           aria-label="金額不符原因備註" data-memo="${x.idx}" value="${escapeHtml(memoDrafts[x.idx] ?? '')}">`
                 : '';
             const periodSelect = x.periodOptions?.length && x.notePeriods
                 ? `<div class="auto-recon-period" role="group" aria-label="回填到哪幾期"
-                        title="${x.paidDup ? '按「✓ 回填」或填了備註後' : '填了備註後'}，實收金額與收款日回填到勾選的期別；勾多期時差額落在最後一期">
+                        title="按「✓ 回填」或填了備註後，實收金額與收款日回填到勾選的期別；勾多期時差額落在最後一期">
                     <span class="auto-recon-sub">回填</span>
                     ${x.periodOptions.map((k) => {
                         const on = x.notePeriods!.includes(k);
@@ -922,7 +953,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
               <td class="auto-recon-note">${note}${memoCandNote}${missedNote}${x.src ? `<div class="auto-recon-sub">依據：${escapeHtml(x.src)}</div>` : ''}</td>
               <td><div class="auto-recon-act">
                 ${missedCopyBtns(x, r)}
-                ${x.confirmed ? `<span class="reconcile-status-pill is-matched">${x.special ?? (x.cash === 'ok' || x.cash === 'warn' ? '現付' : '✓ 已確認')}</span>
+                ${x.confirmed ? `<span class="reconcile-status-pill ${okTag.pending ? 'is-partial' : 'is-matched'}">${okTag.text}</span>
                   <button type="button" class="btn btn-secondary btn-xs" data-unconfirm="${x.idx}"
                           title="${x.cash ? '忘掉這個帳號的現付紀錄，恢復照期別比對'
                               : x.special === ONE_OFF_FLAG ? '忘掉這個帳號的單次付款紀錄，恢復原狀'
@@ -930,7 +961,8 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                 ${x.notThis ? `<span class="reconcile-status-pill is-unpaid">不是這家</span>
                   <button type="button" class="btn btn-secondary btn-xs" data-not-this-undo="${x.idx}"
                           title="恢復原本自動配到的 ${escapeHtml(x.notThis.names.join('、'))}">取消</button>` : ''}
-                ${canOk ? `<button type="button" class="btn btn-secondary btn-xs" data-ok="${x.idx}">✓ 正確</button>` : ''}
+                ${canOk ? `<button type="button" class="btn btn-secondary btn-xs" data-ok="${x.idx}"
+                          title="${x.adjust ? '記住這個帳號，並照說明寫的期別與金額回填明細' : x.status === '金額不符' ? '只記住這個帳號是這家，不會填金額；要填請按「✓ 回填」' : '記住這個帳號是這家'}">${okLabel(x)}</button>` : ''}
                 ${canNotThis ? `<button type="button" class="btn btn-secondary btn-xs" data-not-this="${x.idx}"
                           title="這筆不是 ${escapeHtml(x.custNames.join('、') || '這家')} 的：只取消這一筆的配對（改列找不到），末五碼對照不變，同帳號其他入帳照樣配對">不是這家</button>` : ''}
                 ${canOkMulti ? `<button type="button" class="btn btn-secondary btn-xs" data-multi-ok="${x.idx}">✓ 正確</button>` : ''}
@@ -945,7 +977,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                 ${canCheque ? `<button type="button" class="btn btn-secondary btn-xs" data-special="${CHEQUE_FLAG}" data-special-idx="${x.idx}"
                           title="這是支票、先不指定店家：算已對上、不回填明細，只算這一筆（知道是誰再用「改成」）">支票</button>` : ''}
                 ${x.cash === 'period' ? `<button type="button" class="btn btn-secondary btn-xs" data-cash-mode="" data-cash-idx="${x.idx}">改回現付</button>` : ''}
-                ${paidAct}${guessPicker}${altPicker}${multiToggle}${memoTag}${memoInput}${periodSelect}
+                ${paidAct}${guessPicker}${adjustPicker}${altPicker}${multiToggle}${memoTag}${memoInput}${periodSelect}${fillAct}
                 ${isRec ? '' : `<input class="reconcile-search-input auto-recon-fix" list="auto-recon-names" placeholder="改成…" data-fix="${x.idx}">`}
               </div></td>
             </tr>${multiShown ? multiRow(x) : ''}${pending?.idx === x.idx ? pickRow(pending.name) : ''}`;
@@ -1061,6 +1093,9 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
     const remember = (entry: ReconcileEntry, name: string, flag: string, pick?: GuessPick) => {
         pending = null;
         delete rowPick[entry.idx];
+        delete rowAdjust[entry.idx];
+        // 改成別家：原本照這家勾的回填不能沿用
+        if (name !== entry.custNames[0]) delete rowFill[entry.idx];
         dropMulti(entry.idx);
         if (pick) rowPick[entry.idx] = pick;
         saveConfirm(entry, {name, flag});
@@ -1096,6 +1131,24 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         }
     };
 
+    /** 確認多付／抵扣：照顯示的期別、金額回填；帳號還沒確認過的同時記住 */
+    const confirmAdjust = (entry: ReconcileEntry, a: AdjustPick) => {
+        const pick: AdjustPick = {kind: a.kind, code: a.code, run: a.run};
+        if (entry.src === '已確認') {
+            // 帳號早就確認過：只確認這筆，不動帳號的記憶
+            pending = null;
+            rowAdjust[entry.idx] = pick;
+            rerun();
+            return;
+        }
+        pending = null;
+        delete rowPick[entry.idx];
+        dropMulti(entry.idx);
+        adjustNew.add(entry.idx);
+        rowAdjust[entry.idx] = pick;
+        saveConfirm(entry, {name: entry.custNames[0], flag: '已確認'});
+    };
+
     /** 多家店合併確認：照選的各店期別回填，並記住此帳號對應這幾家店 */
     const confirmMulti = (entry: ReconcileEntry, alloc: Array<[string, string[]]>) => {
         if (!lastResult || !alloc.length) return;
@@ -1113,6 +1166,14 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
 
     /** 取消確認：本次逐筆紀錄、這台電腦的記憶、上傳的末五碼資料（本次）一併取消，重新比對 */
     const unconfirm = (entry: ReconcileEntry) => {
+        const wasAdjust = entry.idx in rowAdjust && !adjustNew.has(entry.idx);
+        delete rowAdjust[entry.idx];
+        adjustNew.delete(entry.idx);
+        if (wasAdjust && entry.adjust) {
+            // 帳號原本就確認過：只取消這筆的回填，帳號記憶不動
+            rerun();
+            return;
+        }
         // 標「不是這家」後只對這一筆確認的：只取消這一筆，帳號的記憶與末五碼不動（取消後回到「不是這家」找不到）
         const rowOnly = entry.idx in rowMemory && notThis.has(pickKeyOf(entry));
         delete rowMemory[entry.idx];
@@ -1161,7 +1222,38 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         const okBtn = el.closest<HTMLButtonElement>('[data-ok]');
         if (okBtn) {
             const entry = byIdx(okBtn.dataset.ok);
+            if (entry?.adjust) {
+                confirmAdjust(entry, entry.adjust);
+                return;
+            }
             if (entry) remember(entry, entry.custNames[0], '已確認', entry.guesses?.length === 1 ? entry.guesses[0] : undefined);
+            return;
+        }
+        const adjustBtn = el.closest<HTMLButtonElement>('[data-adjust]');
+        if (adjustBtn) {
+            const entry = byIdx(adjustBtn.dataset.adjust);
+            const a = entry?.adjusts?.[Number(adjustBtn.dataset.adjustI)];
+            if (entry && a) confirmAdjust(entry, a);
+            return;
+        }
+        const fillBtn = el.closest<HTMLButtonElement>('[data-fill],[data-fill-undo]');
+        if (fillBtn) {
+            const undo = fillBtn.dataset.fillUndo;
+            const i = Number(undo ?? fillBtn.dataset.fill);
+            if (undo !== undefined) {
+                delete rowFill[i];
+                delete rowNotes[i];
+            } else {
+                // 備註框打了還沒送出的字一併帶入
+                const draft = memoDrafts[i]?.trim();
+                if (draft) rowNotes[i] = draft;
+                delete memoDrafts[i];
+                // 照畫面上顯示的期別填，之後重算也不會跑掉
+                const shown = byIdx(String(i))?.notePeriods;
+                if (shown) rowNotePeriods[i] = [...shown];
+                rowFill[i] = true;
+            }
+            rerun();
             return;
         }
         const multiChip = el.closest<HTMLButtonElement>('[data-multi-chip]');
@@ -1294,6 +1386,8 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
             delete rowNotePeriods[i];
             delete rowPaidChoice[i];
             delete rowPick[i];
+            delete rowFill[i];
+            delete rowAdjust[i];
             dropMulti(i);
             multiOpen.delete(i);
             delete multiDraft[i];
@@ -1331,6 +1425,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                 dropMulti(cleared.idx);
             }
             delete rowNotes[Number(clearBtn.dataset.memoClear)];
+            delete rowFill[Number(clearBtn.dataset.memoClear)];
             delete rowNotePeriods[Number(clearBtn.dataset.memoClear)];
             delete rowPaidChoice[Number(clearBtn.dataset.memoClear)];
             rerun();
@@ -1725,6 +1820,9 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         rowNotePeriods = {};
         rowCashMode = {};
         rowPick = {};
+        rowAdjust = {};
+        adjustNew = new Set();
+        rowFill = {};
         rowPaidChoice = {};
         rowMulti = {};
         multiDraft = {};
