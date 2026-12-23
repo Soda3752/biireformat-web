@@ -78,16 +78,8 @@
 }
 
 .auto-collect .ac-table tbody tr:last-child td { border-bottom: none; }
-.auto-collect .ac-table tr.is-done td { opacity: 0.45; }
-
-/* 超過 2 個月未付款：總表的紅色標記（分組列見 .is-overdue-head） */
-.auto-collect tr.is-overdue .ac-warn-tag { white-space: nowrap; }
-.auto-collect .ac-table tr.is-overdue { background: var(--color-danger-soft); }
-.auto-collect .ac-table tr.is-overdue td:first-child { box-shadow: inset 3px 0 0 var(--color-danger); }
-.auto-collect .ac-table tr.is-overdue td:nth-child(-n+2) b { color: var(--color-danger); }
 
 .auto-collect .ac-num { text-align: right; white-space: nowrap; }
-.auto-collect .ac-periods { white-space: nowrap; }
 .auto-collect .ac-partial { color: var(--color-warning); }
 
 .auto-collect .ac-note {
@@ -111,38 +103,103 @@
 
 .auto-collect .ac-warn-tag {
     display: inline-block;
-    margin: 0 var(--space-1);
     padding: 0 var(--space-2);
+    border: 1px solid currentColor;
     border-radius: var(--radius-full);
-    background: var(--color-danger-soft);
     color: var(--color-danger);
     font-size: var(--font-size-xs);
     font-weight: var(--font-weight-semibold);
     vertical-align: middle;
 }
 
-.auto-collect .ac-messages {
+/* 欠款客人：分組列＋字卡 */
+.auto-collect .ac-hint {
+    margin: 0 0 var(--space-3);
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.auto-collect .ac-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
     gap: var(--space-3);
 }
 
-.auto-collect .ac-msg {
+.auto-collect .ac-group {
+    grid-column: 1 / -1;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--color-primary-soft);
+    color: var(--color-text-primary);
+}
+
+.auto-collect .ac-group.is-light {
+    background: var(--color-surface-hover);
+    color: var(--color-text-secondary);
+}
+
+/* 分組列是藍底，用深一點的紅才清楚；深色模式的底較暗，改用亮一點的紅 */
+.auto-collect .ac-group.is-overdue { color: #b91c1c; }
+[data-theme='dark'] .auto-collect .ac-group.is-overdue { color: #fca5a5; }
+
+.auto-collect .ac-group-note {
+    font-size: var(--font-size-xs);
+    font-weight: normal;
+}
+
+.auto-collect .ac-card {
+    min-width: 0;
     padding: var(--space-3) var(--space-4);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface);
+    overflow-wrap: anywhere;
 }
 
-.auto-collect .ac-msg.is-done { opacity: 0.45; }
+.auto-collect .ac-card.is-small { align-self: start; }
+.auto-collect .ac-card.is-done { opacity: 0.45; }
 
-.auto-collect .ac-msg-head {
+.auto-collect .ac-card-head {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    margin-bottom: var(--space-2);
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
 }
+
+.auto-collect .ac-card-name { font-size: var(--font-size-md); }
+
+/* 超過 2 個月未付款：只用紅字標示，底色跟一般字卡一樣 */
+.auto-collect .ac-card.is-overdue .ac-card-name,
+.auto-collect .ac-late { color: var(--color-danger); }
+
+.auto-collect .ac-late {
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+}
+
+[data-theme='dark'] .auto-collect .ac-card :is(.ac-late, .ac-note, .ac-warn-tag, .ac-stale),
+[data-theme='dark'] .auto-collect .ac-card.is-overdue .ac-card-name {
+    color: #f87171;
+}
+
+.auto-collect .ac-card-sum {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-3);
+    margin: var(--space-1) 0 var(--space-2);
+}
+
+.auto-collect .ac-card-sum b { font-size: var(--font-size-md); }
+
+.auto-collect .ac-card .ac-btns { margin-bottom: var(--space-1); }
+
+.auto-collect .ac-lines {
+    margin: var(--space-1) 0 var(--space-2);
+    font-size: var(--font-size-sm);
+}
+
+.auto-collect .ac-edited { margin-top: var(--space-1); }
 
 .auto-collect .ac-msg-text {
     margin: var(--space-2) 0 0;
@@ -378,9 +435,9 @@
     display: inline-block;
     margin-right: var(--space-2);
     padding: 0 var(--space-2);
-    border-radius: var(--radius-md);
-    background: var(--color-danger-soft);
-    color: var(--color-danger);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-hover);
+    color: var(--color-text-secondary);
     font-size: var(--font-size-xs, 12px);
 }
 
@@ -433,49 +490,8 @@
     background: rgba(255, 255, 255, 0.15);
 }
 
-/* 欠款期數分組 */
-.auto-collect .ac-group-row td {
-    padding: var(--space-2) var(--space-3);
-    background: var(--color-primary-soft);
-    color: var(--color-text);
-    font-weight: var(--font-weight-semibold);
-}
-
-.auto-collect .ac-group-row.is-light td {
-    background: var(--color-surface-hover);
-    color: var(--color-text-secondary);
-}
-
-.auto-collect .ac-group-row.is-overdue-head td {
-    background: var(--color-danger-soft);
-    color: var(--color-danger);
-}
-
-/* 深色模式的底是深紅，紅字會看不清楚，改用淺紅字 */
-[data-theme='dark'] .auto-collect .ac-group-row.is-overdue-head td,
-[data-theme='dark'] .auto-collect .ac-table tr.is-overdue td:nth-child(-n+2) b,
-[data-theme='dark'] .auto-collect tr.is-overdue :is(.ac-warn-tag, .ac-note, .ac-periods-count) {
-    color: #fecaca;
-}
-
-.auto-collect .ac-group-note {
-    margin-left: var(--space-3);
-    font-size: var(--font-size-xs);
-    font-weight: normal;
-}
-
-.auto-collect .ac-msg-group {
-    grid-column: 1 / -1;
-    margin-top: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    background: var(--color-primary-soft);
-    font-weight: var(--font-weight-semibold);
-}
-
 .auto-collect .ac-tag-monthly {
     display: inline-block;
-    margin-left: var(--space-2);
     padding: 0 var(--space-2);
     border-radius: var(--radius-full);
     background: var(--color-info-soft);
@@ -485,10 +501,7 @@
     vertical-align: middle;
 }
 
-.auto-collect .ac-periods-count {
-    color: var(--color-text-muted);
-    font-size: var(--font-size-xs);
-}
+[data-theme='dark'] .auto-collect .ac-tag-monthly { color: #bae6fd; }
 
 .auto-collect .ac-skip {
     color: var(--color-danger);
@@ -499,13 +512,6 @@
 .auto-collect .ac-pending {
     color: var(--color-text-muted);
     font-size: var(--font-size-xs);
-}
-
-.auto-collect .ac-msg-tools {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-height: 20px;
 }
 
 .auto-collect .ac-tag-edited {
@@ -545,6 +551,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin-top: var(--space-2);
     font-size: var(--font-size-xs);
@@ -574,31 +581,6 @@
     text-align: center;
     color: var(--color-primary, #3e5f8a);
 }
-
-/* 點客人名字跳到訊息卡片 */
-.auto-collect .ac-name-link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--color-primary, #3e5f8a);
-    font: inherit;
-    text-decoration: underline dotted;
-    text-underline-offset: 3px;
-    cursor: pointer;
-}
-
-.auto-collect .ac-name-link:hover { text-decoration: underline solid; }
-
-.auto-collect [data-row],
-.auto-collect [data-card] { scroll-margin-top: 80px; }
-
-@keyframes ac-flash {
-    0%, 60% { background-color: #ffe58a; box-shadow: 0 0 0 3px #f5b400; }
-    100% { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
-}
-
-.auto-collect tr.is-flash td { animation: ac-flash 1.8s ease-out; }
-.auto-collect .ac-msg.is-flash { animation: ac-flash 1.8s ease-out; }
 
 .auto-collect .ac-tpl-summary {
     cursor: pointer;
@@ -828,4 +810,12 @@
     .ac-reg-amt {
         grid-column: 2;
     }
+}
+
+/* 窄螢幕：側邊選單佔掉大半寬度，縮小這個分頁的留白，字卡裡的按鈕才放得下 */
+@media (max-width: 640px) {
+    .main:has(> .auto-collect.is-active) { padding: var(--space-3); }
+    .auto-collect > .card { padding: var(--space-3); }
+    .auto-collect .ac-card { padding: var(--space-2); }
+    .auto-collect .metric-grid { grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
 }

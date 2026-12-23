@@ -41,7 +41,7 @@ export interface RegisterDeps {
     persist: (h: History) => boolean;
     /** 登記完重畫分頁。 */
     onChanged: () => void;
-    /** 直接從某位客人那列打開時帶入（客人鍵）。 */
+    /** 直接從某位客人的字卡打開時帶入（客人鍵）。 */
     preselect?: string;
 }
 

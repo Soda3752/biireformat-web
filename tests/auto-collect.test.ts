@@ -8,7 +8,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import ExcelJS from 'exceljs';
 
 import {addReasonChip, defaultReasonChips, normalizeReasonChips, removeReasonChip} from '../src/domain/auto-collect/reason-chips';
-import {defaultUiPrefs, expandAll} from '../src/domain/auto-collect/ui-prefs';
+import {allCollapsed, allExpanded} from '../src/domain/auto-collect/ui-prefs';
 import {closingFor, DEFAULT_TEMPLATES, defaultTemplates, normalizeTemplates} from '../src/domain/auto-collect/templates';
 
 import {
@@ -1170,13 +1170,18 @@ describe.skipIf(![7, 8, 9, 10].every((m) => existsSync(DL(m))))('實際對帳檔
 });
 
 describe('畫面狀態（各組收合）', () => {
-    test('預設全部收起，總表與訊息區各自獨立、每次回傳新物件', () => {
-        const p = defaultUiPrefs();
-        expect(p.table).toEqual({overdue: true, four: true, three: true, two: true, monthly_due: true, one: true});
-        expect(p.messages).toEqual(p.table);
-        expect(p.table).not.toBe(p.messages);
-        p.table.two = false;
-        expect(defaultUiPrefs().table.two).toBe(true);
+    const KEYS = ['four', 'monthly_due', 'one', 'overdue', 'three', 'two'];
+    test('預設全部收起，每次回傳新物件', () => {
+        const p = allCollapsed();
+        expect(Object.keys(p).sort()).toEqual(KEYS);
+        expect(Object.values(p).every((v) => v === true)).toBe(true);
+        p.two = false;
+        expect(allCollapsed().two).toBe(true);
+    });
+    test('篩選時全部展開，含「超過2個月未付款」', () => {
+        const e = allExpanded();
+        expect(Object.keys(e).sort()).toEqual(KEYS);
+        expect(Object.values(e).every((v) => v === false)).toBe(true);
     });
 });
 
@@ -1298,18 +1303,6 @@ describe('催款語氣與訊息範本', () => {
         await wb.xlsx.load(await (await buildSummaryXlsx(res)).arrayBuffer());
         expect(JSON.stringify(wb.getWorksheet('催款訊息')!.getSheetValues())).toContain('再麻煩儘速匯款');
         expect(String(wb.getWorksheet('催款總表')!.getRow(2).getCell(3).value)).toContain('4 期以上');
-    });
-});
-
-describe('篩選時全展開', () => {
-    test('expandAll 全部展開且不改原偏好', () => {
-        const p = defaultUiPrefs();
-        const e = expandAll(p);
-        expect(Object.values(e.table).every((v) => v === false)).toBe(true);
-        expect(Object.values(e.messages).every((v) => v === false)).toBe(true);
-        expect(p.table.two).toBe(true);
-        expect(e.table.overdue).toBe(false);
-        expect(Object.values(p.table).every((v) => v === true)).toBe(true); // 預設全部收起，含「超過2個月未付款」
     });
 });
 

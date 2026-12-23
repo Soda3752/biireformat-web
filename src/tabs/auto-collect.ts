@@ -2,7 +2,7 @@
  * 自動催款分頁（對應獨立工具 auto-collect）。
  *
  * 拖入對帳 2.0 的「X月_已自動對帳.xlsx」，跨好幾期累計每位客人的欠款（含部分付款差額），
- * 產出欠款總表（可下載 Excel）與每位客人一段 LINE 催款訊息。只產生訊息，不會傳給客人。
+ * 每位客人一張字卡：欠款、各種操作與一段 LINE 催款訊息（可下載總表 Excel）。只產生訊息，不會傳給客人。
  * 各月明細記在這台電腦的瀏覽器裡，之後每月只要丟新的一份就會自動接上。
  */
 
@@ -50,7 +50,7 @@ import {
     updateManualDebt,
     validateManualDebt,
 } from '@/domain/auto-collect/ledger';
-import {defaultUiPrefs, expandAll, type SectionKey, type Side, type UiPrefs} from '@/domain/auto-collect/ui-prefs';
+import {allCollapsed, allExpanded, type Collapsed, type SectionKey} from '@/domain/auto-collect/ui-prefs';
 import {addReasonChip, defaultReasonChips, removeReasonChip} from '@/domain/auto-collect/reason-chips';
 import {defaultTemplates, DEFAULT_TEMPLATES, type MessageTemplates, type TemplateKey} from '@/domain/auto-collect/templates';
 import {clearHistory, clearMarks, loadHistory, loadMarks, loadReasonChips, loadTemplates, resetTemplates, saveHistory, saveMarks, saveReasonChips, saveTemplates} from '@/infra/auto-collect-store';
@@ -101,7 +101,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
 
     <div class="card" data-role="result-card">
       <header class="card-header ac-row-between">
-        <h2 class="card-title">欠款總表</h2>
+        <h2 class="card-title">欠款客人</h2>
         <div class="ac-actions">
           <button type="button" class="btn btn-primary" data-role="register" title="客人付款了：勾選收到的期別，直接寫回各月的 Excel">${icon('check', 14)}<span>收款登記</span></button>
           <button type="button" class="btn btn-secondary" data-role="dl-xlsx">${icon('download', 14)}<span>下載總表 Excel</span></button>
@@ -111,32 +111,20 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
       <div class="metric-grid" data-role="stats"></div>
       <div class="ac-filter-hint" data-role="filter-hint" hidden></div>
       <input class="app-form-input ac-search" type="search" placeholder="搜尋代號或店名…" autocomplete="off" data-role="search">
-      <div class="ac-table-wrap">
-        <table class="ac-table">
-          <thead><tr><th>代號</th><th>客人</th><th>欠哪幾期</th><th class="ac-num">合計</th><th>備註</th><th></th></tr></thead>
-          <tbody data-role="tbody"></tbody>
-        </table>
-      </div>
+      <p class="ac-hint">按「複製」後到 LINE 貼上，複製過的會變灰（重新整理頁面就會清掉）。有<span class="ac-warn-tag">注意</span>的請先確認再傳。</p>
+      <div class="ac-cards" data-role="cards"></div>
     </div>
 
     <div class="card">
       <details class="ac-tpl" data-role="tpl">
         <summary class="ac-tpl-summary">訊息範本（改催款訊息最後那一句的語氣）</summary>
-        <p class="card-subtitle">每則催款訊息最後一句，會依客人欠幾期自動換語氣。改了之後下面所有自動產生的訊息會馬上更新；已經手動編輯過的訊息不受影響。這些設定只存在這台電腦的瀏覽器，「清除全部記錄」不會清掉它。</p>
+        <p class="card-subtitle">每則催款訊息最後一句，會依客人欠幾期自動換語氣。改了之後，上面字卡裡自動產生的訊息會馬上更新；已經手動編輯過的訊息不受影響。這些設定只存在這台電腦的瀏覽器，「清除全部記錄」不會清掉它。</p>
         <p class="card-subtitle">小技巧：句子裡寫 <b>{期數}</b>（連大括號一起打），傳出去時會自動換成這位客人欠的期數，例如「目前已累積 <b>4</b> 期帳款未付」。三句都可以用。</p>
         <label class="ac-tpl-field"><span>欠 4 期以上</span><textarea class="app-form-input" rows="2" data-tpl="four_plus"></textarea></label>
         <label class="ac-tpl-field"><span>欠 2～3 期</span><textarea class="app-form-input" rows="2" data-tpl="two_three"></textarea></label>
         <label class="ac-tpl-field"><span>月結：本月該付</span><textarea class="app-form-input" rows="2" data-tpl="monthly_due"></textarea></label>
         <div class="ac-tpl-bar"><button type="button" class="btn btn-secondary btn-sm" data-role="tpl-reset">恢復預設</button></div>
       </details>
-    </div>
-
-    <div class="card">
-      <header class="card-header">
-        <h2 class="card-title">每位客人的催款訊息</h2>
-        <p class="card-subtitle">欠 2 期以上、或月結客人「本月該付」上個月帳款的才有訊息（其餘欠 1 期的只在上面總表顯示、不催）。按「複製」後到 LINE 貼上。複製過的會變灰（重新整理頁面就會清掉標記）。有<span class="ac-warn-tag">注意</span>的請先確認再傳。</p>
-      </header>
-      <div class="ac-messages" data-role="messages"></div>
     </div>
   `;
 
@@ -145,6 +133,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
     const fileInput = $<HTMLInputElement>('file');
     const reportHost = $('report');
     const search = $<HTMLInputElement>('search');
+    const cards = $('cards');
 
     let history: History = loadHistory();
     let marks: Marks = loadMarks(history);
@@ -153,26 +142,26 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
     let overdue = new Map<string, OverdueDebtor>(); // 超過 2 個月未付款的客人（custId → 資料），每次 render 重算
     const copied = new Set<string>();
     const editing = new Map<string, string>(); // 正在編輯訊息的客人 → 文字框目前內容（重畫清單時保留）
-    let ui: UiPrefs = defaultUiPrefs(); // 各組收合狀態：只在記憶體，每次載入一律全部收起（不記住）
+    let folds: Collapsed = allCollapsed(); // 各組收合狀態：只在記憶體，每次載入一律全部收起（不記住）
     let onlyNotes = false; // 點「需要先確認」格子 → 只顯示有注意事項的客人
-    let uiBeforeFilter: UiPrefs | null = null; // 篩選期間暫時全展開，取消時還原成這份
+    let foldsBeforeFilter: Collapsed | null = null; // 篩選期間暫時全展開，取消時還原成這份
 
     const setOnlyNotes = (on: boolean) => {
         if (on === onlyNotes) return;
         onlyNotes = on;
         if (on) {
-            uiBeforeFilter = ui;
-            ui = expandAll(ui);
-        } else if (uiBeforeFilter) {
-            ui = uiBeforeFilter;
-            uiBeforeFilter = null;
+            foldsBeforeFilter = folds;
+            folds = allExpanded();
+        } else if (foldsBeforeFilter) {
+            folds = foldsBeforeFilter;
+            foldsBeforeFilter = null;
         }
     };
 
     /** 重新匯入後重畫：開合回到全部收起（篩選中則取消篩選時才回到收起）。 */
     const resetFolds = () => {
-        if (onlyNotes) uiBeforeFilter = defaultUiPrefs();
-        else ui = defaultUiPrefs();
+        if (onlyNotes) foldsBeforeFilter = allCollapsed();
+        else folds = allCollapsed();
     };
 
     const persist = (h: History): boolean => {
@@ -358,6 +347,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         } catch {
             const ta = document.createElement('textarea');
             ta.value = text;
+            ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; // 固定在畫面內，免得選取時捲動頁面
             document.body.appendChild(ta);
             ta.select();
             document.execCommand('copy');
@@ -367,20 +357,13 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
 
     panel.addEventListener('click', async (e) => {
         const t = e.target as HTMLElement;
+        const item = t.closest<HTMLElement>('[data-sec]');
+        acted = item && itemKey(item);
         const fold = t.closest<HTMLElement>('[data-fold]');
         if (fold) {
-            const [side, key] = fold.dataset.fold!.split(':') as [Side, SectionKey];
-            setFolded(side, key, !ui[side][key]);
-            return;
-        }
-        const jump = t.closest<HTMLElement>('[data-jump]');
-        if (jump) {
-            jumpTo('messages', jump.dataset.jump!);
-            return;
-        }
-        const back = t.closest<HTMLElement>('[data-back]');
-        if (back) {
-            jumpTo('table', back.dataset.back!);
+            const key = fold.dataset.fold as SectionKey;
+            folds = {...folds, [key]: !folds[key]};
+            renderList();
             return;
         }
         const monthlyBtn = t.closest<HTMLButtonElement>('[data-monthly]');
@@ -467,7 +450,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
                 return;
             }
             renderList();
-            if (act === 'edit') panel.querySelector<HTMLTextAreaElement>(`textarea[data-msg-input="${CSS.escape(who)}"]`)?.focus();
+            if (act === 'edit') findItem(acted)?.querySelector<HTMLTextAreaElement>('[data-msg-input]')?.focus({preventScroll: true});
             return;
         }
         const btn = t.closest<HTMLButtonElement>('[data-copy]');
@@ -482,9 +465,15 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
 
     search.addEventListener('input', () => renderList());
 
-    $('messages').addEventListener('input', (e) => {
+    cards.addEventListener('input', (e) => {
         const ta = e.target as HTMLTextAreaElement;
-        if (ta.dataset?.msgInput) editing.set(ta.dataset.msgInput, ta.value);
+        const who = ta.dataset?.msgInput;
+        if (!who) return;
+        editing.set(who, ta.value);
+        // 同一位客人可能有兩張字卡（「超過2個月」那組重複列出），另一張的文字框跟著更新
+        for (const other of cards.querySelectorAll<HTMLTextAreaElement>('[data-msg-input]')) {
+            if (other !== ta && other.dataset.msgInput === who) other.value = ta.value;
+        }
     });
 
     $('stats').addEventListener('click', (e) => {
@@ -523,35 +512,70 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         showToast({variant: 'success', message: '訊息範本已恢復預設', duration: 2500});
     });
 
-    // ---------- 收合與跳轉
+    // ---------- 重畫時保持畫面位置
 
-    const setFolded = (side: Side, key: SectionKey, folded: boolean) => {
-        ui = {...ui, [side]: {...ui[side], [key]: folded}};
-        renderList();
-    };
+    /** 分組列與字卡的識別（同一位客人在不同組各有一張，所以要帶組別）。 */
+    const itemKey = (el: HTMLElement): string => `${el.dataset.sec}:${el.dataset.card ?? ''}`;
+    const listItems = (): HTMLElement[] => Array.from(cards.querySelectorAll<HTMLElement>('[data-sec]'));
+    const findItem = (key: string | null): HTMLElement | undefined => listItems().find((el) => itemKey(el) === key);
+    /** 最近一次點的分組列或字卡；重畫後讓它留在畫面上同一個位置。 */
+    let acted: string | null = null;
 
-    /** 捲到另一邊該客人那一格並閃一下；那一組是收起的就先展開。 */
-    const jumpTo = (side: Side, who: string) => {
-        const c = result.customers.find((x) => custId(x) === who);
-        if (!c) return;
-        const key: SectionKey = c.group;
-        if (ui[side][key]) setFolded(side, key, false);
-        const attr = side === 'messages' ? 'data-card' : 'data-row';
-        const el = Array.from(panel.querySelectorAll<HTMLElement>(`[${attr}]`)).find((x) => x.getAttribute(attr) === who);
-        if (!el) {
-            showToast({variant: 'info', message: side === 'messages' ? '這位沒有催款訊息' : '總表裡找不到這位（可能被搜尋或篩選隱藏了）', duration: 2500});
-            return;
+    /**
+     * 重畫字卡區（整段換掉）前後：
+     * 剛才操作的字卡（不在畫面上就用畫面最上面那張）留在原位；游標、文字框大小與捲動、展開的說明也保留。
+     */
+    const keepPlace = (draw: () => void) => {
+        const scroller = panel.closest<HTMLElement>('.main');
+        if (!scroller) return draw();
+        const view = scroller.getBoundingClientRect();
+        const before = listItems().map((el) => {
+            const {top, bottom} = el.getBoundingClientRect();
+            const ta = el.querySelector<HTMLTextAreaElement>('[data-msg-input]');
+            return {key: itemKey(el), top, visible: bottom > view.top && top < view.bottom,
+                open: !!el.querySelector('details[open]'), ta: ta && {height: ta.style.height, top: ta.scrollTop}};
+        });
+        const focused = document.activeElement as HTMLElement | null;
+        const focusItem = focused && cards.contains(focused) ? focused.closest<HTMLElement>('[data-sec]') : null;
+        const focusKey = focusItem && itemKey(focusItem);
+        const focusData = JSON.stringify(focused?.dataset);
+        const caret = focused instanceof HTMLTextAreaElement ? [focused.selectionStart, focused.selectionEnd] as const : null;
+        // 在字卡區以外打字（例如下面的訊息範本）時，以那個欄位為準
+        const outside = focused && panel.contains(focused) && !cards.contains(focused) ? focused : null;
+        const outsideTop = outside?.getBoundingClientRect().top ?? 0;
+        let at = before.findIndex((x) => x.visible && x.key === acted);
+        if (at < 0 && cards.getBoundingClientRect().top < view.top) at = before.findIndex((x) => x.visible);
+
+        draw();
+
+        const after = new Map(listItems().map((el) => [itemKey(el), el]));
+        for (const b of before) {
+            const el = after.get(b.key);
+            if (b.open) el?.querySelector('details')?.setAttribute('open', '');
+            const ta = b.ta && el?.querySelector<HTMLTextAreaElement>('[data-msg-input]');
+            if (b.ta && ta) {
+                ta.style.height = b.ta.height;
+                ta.scrollTop = b.ta.top;
+            }
         }
-        el.scrollIntoView({behavior: 'smooth', block: 'center'});
-        el.classList.remove('is-flash');
-        void el.offsetWidth; // 重新觸發動畫
-        el.classList.add('is-flash');
-        setTimeout(() => el.classList.remove('is-flash'), 1800);
+        if (focusKey) {
+            const el = Array.from(after.get(focusKey)?.querySelectorAll<HTMLElement>('button, textarea') ?? [])
+                .find((x) => JSON.stringify(x.dataset) === focusData);
+            el?.focus({preventScroll: true});
+            if (caret && el instanceof HTMLTextAreaElement) el.setSelectionRange(...caret);
+        }
+        if (outside?.isConnected && document.activeElement === outside) {
+            scroller.scrollTop += outside.getBoundingClientRect().top - outsideTop;
+        } else if (at >= 0) {
+            // 那張字卡不見了（已結清、換組）就用前面最近的一張，再不行用後面的
+            const anchor = [...before.slice(0, at + 1).reverse(), ...before.slice(at + 1)].find((x) => after.has(x.key));
+            if (anchor) scroller.scrollTop += after.get(anchor.key)!.getBoundingClientRect().top - anchor.top;
+        }
     };
 
     // ---------- 畫面
 
-    const render = () => {
+    const render = () => keepPlace(() => {
         const today = new Date();
         result = compute(history, marks, {}, today, templates);
         overdue = new Map(overdueDebtors(result.customers, today).map((o) => [custId(o.debtor), o]));
@@ -569,20 +593,21 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
 
         const warn = result.chase.filter((c) => c.notes.length).length;
         if (!warn) setOnlyNotes(false);
-        const metric = (label: string, value: string) =>
+        const metric = (label: string, value: string): string =>
             `<div class="metric-label">${label}</div><div class="metric-value">${value}</div>`;
         $('stats').innerHTML = [
-            `<div class="metric">${metric('位客人要催款（欠 2 期以上＋月結本月該付）', `${result.chase.length}`)}</div>`,
+            `<div class="metric">${metric('要催款的客人（欠 2 期以上＋月結本月該付）', `${result.chase.length} 位`)}</div>`,
             `<div class="metric">${metric('欠款合計', `${money(result.chase_total)} 元`)}</div>`,
             `<button type="button" class="metric ac-metric-toggle${onlyNotes ? ' is-on' : ''}" data-role="only-notes"
                aria-pressed="${onlyNotes}" ${warn ? `title="${onlyNotes ? '再點一次顯示全部' : '點一下只顯示這幾位'}"` : 'disabled'}>
-               ${metric('位需要先確認（有注意事項）', `${warn}`)}${warn && !onlyNotes ? '<div class="ac-metric-cta">點一下只看這幾位</div>' : ''}</button>`,
+               ${metric('需要先確認（有注意事項）', `${warn} 位`)}${warn && !onlyNotes ? '<div class="ac-metric-cta">點一下只看這幾位</div>' : ''}</button>`,
         ].join('');
         const hint = $('filter-hint');
         hint.hidden = !onlyNotes;
         hint.innerHTML = onlyNotes ? `目前只顯示<b>需確認的 ${warn} 位</b>，再點一次「需要先確認」的格子顯示全部。` : '';
-        renderList();
-    };
+        drawList();
+    });
+    const renderList = () => keepPlace(() => drawList());
 
     const itemHtml = (c: Debtor, i: DebtItem): string => {
         if (i.manual) {
@@ -592,7 +617,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
               <button type="button" class="ac-link" data-deldebt="${esc(i.manual.id)}">移除</button></span>`;
         }
         return i.partial
-            ? `<span class="ac-partial" title="帳單 ${money(i.amt)}，已收 ${money(i.paid)}">${esc(i.period)} ${money(i.owed)}（只付一部分）</span>`
+            ? `<span class="ac-partial">${esc(i.period)} ${money(i.owed)}（只付一部分：帳單 ${money(i.amt)}，已收 ${money(i.paid)}）</span>`
             : `${esc(i.period)} ${money(i.owed)}`;
     };
 
@@ -605,30 +630,28 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         for (const i of c.pending) byMonth.set(i.month_key, (byMonth.get(i.month_key) ?? 0) + i.owed);
         return [...byMonth].map(([k, amt]) => {
             const m = `${+k.slice(0, 4) === nowY ? '' : `${+k.slice(0, 4)}年`}${+k.slice(5)}月`;
-            return `<div class="ac-pending" title="月結客人這個月還沒結完，不算欠款、不催款">${m}未到期 ${money(amt)}</div>`;
+            return `<span class="ac-pending" title="月結客人這個月還沒結完，不算欠款、不催款">${m}未到期 ${money(amt)}</span>`;
         }).join('');
     };
-    const periodsInfo = (c: Debtor): string => `<div class="ac-periods-count">${c.periods ? `欠 ${c.periods} 期` : '只有手動欠款'}</div>`;
-    const monthlyBtn = (c: Debtor): string =>
-        `<button type="button" class="btn btn-secondary btn-xs" data-monthly="${esc(custId(c))}">${c.monthly ? '取消月結' : '設為月結'}</button>`;
+    const periodsInfo = (c: Debtor): string => (c.periods ? `欠 ${c.periods} 期` : '只有手動欠款');
 
     /** 分組標題列：整條可點來收合／展開，收起時仍看得到人數與金額。 */
-    const groupHead = (side: Side, key: DebtGroup | 'overdue', list: Debtor[]): string => {
+    const groupHead = (key: SectionKey, list: Debtor[]): string => {
         const total = list.reduce((t, c) => t + c.total, 0);
         const label = key === 'overdue' ? '超過2個月未付款' : GROUP_LABEL[key];
-        const note = key === 'one' ? '　不催款，也不算進上面的欠款總額'
-            : key === 'overdue' ? '<span class="ac-group-note">與下面各組重複列出，不另外加總</span>' : '';
-        const folded = ui[side][key];
-        return `<button type="button" class="ac-fold-btn" data-fold="${side}:${key}" aria-expanded="${!folded}"
+        const note = key === 'one' ? '不算進上面的欠款合計' : key === 'overdue' ? '與下面各組重複列出，不另外加總' : '';
+        const folded = folds[key];
+        const cls = key === 'overdue' ? ' is-overdue' : key === 'one' ? ' is-light' : '';
+        return `<div class="ac-group${cls}" data-sec="${key}"><button type="button" class="ac-fold-btn" data-fold="${key}" aria-expanded="${!folded}"
             title="${folded ? '點一下展開' : '點一下收起'}"><span class="ac-fold-icon" aria-hidden="true">${folded ? '▸' : '▾'}</span>
-            <span class="ac-fold-title">${esc(label)}：${list.length} 位，合計 ${money(total)} 元${note}</span></button>`;
+            <span class="ac-fold-title">${esc(label)}：${list.length} 位，合計 ${money(total)} 元</span>${note ? `<span class="ac-group-note">${note}</span>` : ''}</button></div>`;
     };
 
     const msgBody = (c: Debtor): string => {
         const who = esc(custId(c));
         if (editing.has(custId(c))) {
-            return `<textarea class="app-form-input ac-msg-edit" rows="${Math.min(16, c.message.split('\n').length + 2)}" data-msg-input="${who}">${esc(editing.get(custId(c)))}</textarea>
-              <div class="ac-msg-edit-bar"><span class="muted">只改訊息文字，不影響上面的金額與合計；儲存時會自動重算訊息裡的「合計」。</span>
+            return `<textarea class="app-form-input ac-msg-edit" rows="${Math.min(16, c.message.split('\n').length + 2)}" data-msg-input="${who}">\n${esc(editing.get(custId(c)))}</textarea>
+              <div class="ac-msg-edit-bar"><span class="muted">只改訊息文字，不影響欠款金額；儲存時會自動重算訊息裡的「合計」。</span>
                 <span class="ac-btns"><button type="button" class="btn btn-secondary btn-xs" data-msg="cancel" data-cust="${who}">取消</button>
                 <button type="button" class="btn btn-primary btn-xs" data-msg="save" data-cust="${who}">儲存</button></span></div>`;
         }
@@ -637,74 +660,73 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
                 <details><summary>看目前自動產生的版本</summary><pre class="ac-msg-text ac-msg-auto">${esc(c.auto_message)}</pre></details></div>` : '';
         const sum = c.edit ? sumMessageLines(c.message) : null;
         const mismatch = sum !== null && sum !== c.total
-            ? `<div class="ac-stale">⚠ 訊息合計 ${money(sum)} 元 與總表 ${money(c.total)} 元 不同，請檢查</div>` : '';
+            ? `<div class="ac-stale">⚠ 訊息合計 ${money(sum)} 元，和欠款合計 ${money(c.total)} 元不同，請檢查</div>` : '';
         return `${stale}${mismatch}<pre class="ac-msg-text">${esc(c.message)}</pre>`;
     };
-    const msgTools = (c: Debtor): string => `<div class="ac-msg-tools">${c.edit
-        ? `<span class="ac-tag-edited">已手動修改</span>
-           <button type="button" class="ac-link" data-msg="revert" data-cust="${esc(custId(c))}">還原成自動產生</button>` : ''}
-        ${editing.has(custId(c)) ? '' : `<button type="button" class="ac-link" data-msg="edit" data-cust="${esc(custId(c))}">編輯</button>`}</div>`;
+    /**
+     * 訊息裡看不到的欠款明細：欠 1 期的（沒有訊息）、改過或正在改訊息的列出每一期；
+     * 其餘訊息已經寫了各期金額，只列手動加的欠款（修改／移除的入口）。
+     */
+    const debtLines = (c: Debtor): string => {
+        const all = c.group === 'one' || !!c.edit || editing.has(custId(c));
+        const lines = all ? c.lines : c.lines.filter((i) => i.manual);
+        return lines.length ? `<div class="ac-lines">${lines.map((i) => `<div>${itemHtml(c, i)}</div>`).join('')}</div>` : '';
+    };
+    const editedInfo = (c: Debtor): string => (c.edit
+        ? `<div class="ac-edited"><span class="ac-tag-edited">已手動修改</span>
+           <button type="button" class="ac-link" data-msg="revert" data-cust="${esc(custId(c))}">還原成自動產生</button></div>` : '');
 
     /** 一般說明（已付清期別的備註、多收）：灰色小字，不算需確認。 */
     const infoHtml = (c: Debtor): string => c.info.map((n) => `<div class="ac-info">${esc(n)}</div>`).join('');
 
-    const renderList = () => {
-        const list = filterCustomers(result.customers, search.value, onlyNotes);
-        const byGroup = (key: DebtGroup): Debtor[] => list.filter((c) => c.group === key);
-        const nameCell = (c: Debtor): string => (c.group === 'one'
-            ? `<b>${esc(c.name)}</b>`
-            : `<button type="button" class="ac-name-link" data-jump="${esc(custId(c))}" title="跳到下面這位的催款訊息"><b>${esc(c.name)}</b></button>`);
-        const overdueTag = (c: Debtor, withMonth: boolean): string => {
-            const o = overdue.get(custId(c));
-            if (!o) return '';
-            const oldest = esc(monthLabel(o.oldest_key));
-            return `<span class="ac-warn-tag" title="最早欠款：${oldest}">${withMonth ? `最早 ${oldest}，` : ''}欠 ${o.months} 個月</span>`;
-        };
-        const rowClass = (c: Debtor): string =>
-            [copied.has(custId(c)) ? 'is-done' : '', overdue.has(custId(c)) ? 'is-overdue' : ''].filter(Boolean).join(' ');
-        // 「超過2個月未付款」那組是重複列出的，不帶 data-row，從訊息區跳回總表時才會落在原本分組那一列
-        const row = (c: Debtor, repeated = false): string => `<tr ${repeated ? 'data-overdue-row' : 'data-row'}="${esc(custId(c))}" class="${rowClass(c)}">
-                <td>${esc(c.code)}</td><td>${nameCell(c)}${monthlyTag(c)}${overdueTag(c, repeated)}${periodsInfo(c)}</td>
-                <td class="ac-periods">${c.lines.map((i) => itemHtml(c, i)).join('<br>')}${pendingInfo(c)}</td>
-                <td class="ac-num"><b>${money(c.total)}</b></td>
-                <td>${c.notes.map((n) => `<div class="ac-note">${esc(n)}</div>`).join('')}${infoHtml(c)}</td>
-                <td class="ac-btns">${c.group !== 'one' ? `<button type="button" class="btn btn-secondary btn-xs" data-copy="${esc(custId(c))}">複製訊息</button>` : ''}
-                  <button type="button" class="btn btn-secondary btn-xs" data-register="${esc(customerKey(c))}">收款登記</button>
-                  <button type="button" class="btn btn-secondary btn-xs" data-adddebt="${esc(custId(c))}">加一筆欠款</button>
-                  ${monthlyBtn(c)}
-                  <button type="button" class="btn btn-secondary btn-xs" data-settle="${esc(custId(c))}">已結清</button></td></tr>`;
-        const shown = new Set(list);
-        const late = [...overdue.values()].map((o) => o.debtor).filter((c) => shown.has(c)); // 保留欠最久在前的順序
-        const lateRows = late.length ? [
-            `<tr class="ac-group-row is-overdue-head"><td colspan="6">${groupHead('table', 'overdue', late)}</td></tr>`,
-            ...(ui.table.overdue ? [] : late.map((c) => row(c, true))),
-        ] : [];
-        const rows = [...lateRows, ...GROUPS.flatMap((g) => {
-            const part = byGroup(g.key);
-            if (!part.length) return [];
-            const head = `<tr class="ac-group-row${g.key === 'one' ? ' is-light' : ''}"><td colspan="6">${groupHead('table', g.key, part)}</td></tr>`;
-            return ui.table[g.key] ? [head] : [head, ...part.map((c) => row(c))];
-        })];
-        $('tbody').innerHTML = rows.length
-            ? rows.join('')
-            : `<tr><td colspan="6" class="ac-empty">${result.months.length
-                ? (onlyNotes ? '需確認的客人裡沒有符合搜尋的' : '沒有符合的欠款客人') : '還沒有資料'}</td></tr>`;
-        const msgs = GROUPS.filter((g) => g.key !== 'one').flatMap((g) => {
-            const part = byGroup(g.key);
-            if (!part.length) return [];
-            const head = `<div class="ac-msg-group">${groupHead('messages', g.key, part)}</div>`;
-            if (ui.messages[g.key]) return [head];
-            return [head, ...part.map((c) => `<div class="ac-msg ${copied.has(custId(c)) ? 'is-done' : ''}" data-card="${esc(custId(c))}">
-            <div class="ac-msg-head"><b>${esc(c.code)} ${esc(c.name)}${monthlyTag(c)}${c.notes.length ? '<span class="ac-warn-tag">注意</span>' : ''}</b>
-              <span class="ac-btns"><button type="button" class="btn btn-secondary btn-xs" data-adddebt="${esc(custId(c))}">加一筆欠款</button>
-              ${monthlyBtn(c)}
-              <button type="button" class="btn btn-secondary btn-xs" data-settle="${esc(custId(c))}">已結清</button>
-              <button type="button" class="btn btn-secondary btn-xs" data-back="${esc(custId(c))}" title="回到上面總表這位的那一列">↑ 回到總表</button>
-              <button type="button" class="btn btn-primary btn-xs" data-copy="${esc(custId(c))}">複製</button></span></div>
+    /** 超過 2 個月未付款才有：店名旁的紅字；在「超過2個月」那組另寫最早欠款月份。 */
+    const overdueTag = (c: Debtor, withMonth: boolean): string => {
+        const o = overdue.get(custId(c));
+        if (!o) return '';
+        const oldest = esc(monthLabel(o.oldest_key));
+        return `<span class="ac-late" title="最早欠款：${oldest}">${withMonth ? `最早 ${oldest}，` : ''}欠 ${o.months} 個月</span>`;
+    };
+
+    const buttons = (c: Debtor): string => {
+        const who = esc(custId(c));
+        const btn = (data: string, label: string, primary = false): string =>
+            `<button type="button" class="btn ${primary ? 'btn-primary' : 'btn-secondary'} btn-xs" ${data}>${label}</button>`;
+        return `<div class="ac-btns">${[
+            ...(c.group === 'one' ? [] : [
+                btn(`data-copy="${who}"`, '複製', true),
+                btn(`data-msg="edit" data-cust="${who}"${editing.has(custId(c)) ? ' disabled' : ''}`, '編輯'),
+            ]),
+            btn(`data-register="${esc(customerKey(c))}"`, '收款登記'),
+            btn(`data-adddebt="${who}"`, '加一筆欠款'),
+            btn(`data-monthly="${who}"`, c.monthly ? '取消月結' : '設為月結'),
+            btn(`data-settle="${who}"`, '已結清'),
+        ].join('')}</div>`;
+    };
+
+    /** 一位客人的字卡；欠 1 期的（不催款）是小張，沒有訊息、複製與編輯。 */
+    const cardHtml = (c: Debtor, sec: SectionKey): string => {
+        const small = c.group === 'one';
+        const cls = [small ? 'is-small' : '', !small && copied.has(custId(c)) ? 'is-done' : '', overdue.has(custId(c)) ? 'is-overdue' : '']
+            .filter(Boolean).join(' ');
+        return `<div class="ac-card ${cls}" data-sec="${sec}" data-card="${esc(custId(c))}">
+            <div class="ac-card-head"><b class="ac-card-name">${esc(c.code)} ${esc(c.name)}</b>${overdueTag(c, sec === 'overdue')}${monthlyTag(c)}${c.notes.length ? '<span class="ac-warn-tag">注意</span>' : ''}</div>
+            <div class="ac-card-sum"><span>${periodsInfo(c)}</span><span>合計 <b>${money(c.total)}</b> 元</span>${pendingInfo(c)}</div>
+            ${small ? debtLines(c) : ''}${buttons(c)}
             ${c.notes.map((n) => `<div class="ac-note">⚠ ${esc(n)}</div>`).join('')}${infoHtml(c)}
-            ${msgTools(c)}${msgBody(c)}</div>`)];
-        });
-        $('messages').innerHTML = msgs.join('') || '<div class="ac-empty">沒有訊息</div>';
+            ${small ? '' : `${editedInfo(c)}${debtLines(c)}${msgBody(c)}`}</div>`;
+    };
+
+    const drawList = () => {
+        const list = filterCustomers(result.customers, search.value, onlyNotes);
+        const shown = new Set(list);
+        const sections: Array<[SectionKey, Debtor[]]> = [
+            ['overdue', [...overdue.values()].map((o) => o.debtor).filter((c) => shown.has(c))], // 保留欠最久在前的順序
+            ...GROUPS.map((g): [SectionKey, Debtor[]] => [g.key, list.filter((c) => c.group === g.key)]),
+        ];
+        cards.innerHTML = sections.filter(([, part]) => part.length)
+            .map(([key, part]) => groupHead(key, part) + (folds[key] ? '' : part.map((c) => cardHtml(c, key)).join(''))).join('')
+            || `<div class="ac-empty">${result.months.length
+                ? (onlyNotes ? '需確認的客人裡沒有符合搜尋的' : '沒有符合的欠款客人') : '還沒有資料'}</div>`;
     };
 
     render();
@@ -907,7 +929,7 @@ function debtDialog(c: Debtor, history: History, editing?: ManualDebt): Promise<
         <input class="app-form-input" type="number" min="1" step="1" inputmode="numeric" data-role="amount" placeholder="例如：64" autocomplete="off"></label>
       <label class="ac-field"><span>原因（選填）</span>
         <input class="app-form-input" type="text" data-role="reason" placeholder="例如：少付" autocomplete="off"></label>
-      <div class="ac-settle-note">加入後會算進這位客人的合計、總表與下載的檔案，訊息也會多一行。</div>
+      <div class="ac-settle-note">加入後會算進這位客人的欠款合計；有催款訊息的，訊息與下載的檔案也會多一行。</div>
       <div class="ac-error" data-role="error" hidden></div>`;
     const {dialog, close} = openModal(editing ? '修改手動欠款' : '加一筆欠款', body,
         `<button type="button" class="btn btn-secondary" data-act="cancel">取消</button>
