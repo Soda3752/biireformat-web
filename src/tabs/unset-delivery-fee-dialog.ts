@@ -18,13 +18,15 @@ import {showToast} from '@/ui/toast';
 import {localSettings} from '@/infra/local-settings-store';
 import {invalidateSortingList, loadSortingList} from '@/domain/sorting-list';
 
-const CARGO_HEADER = ['貨品編號', '貨品名稱', '代送費'] as const;
+const CARGO_HEADER = ['貨品編號', '貨品名稱', '代送費', '成本'] as const;
 const CARGO_ASSET_URL = `${import.meta.env.BASE_URL}assets/cargo_sort.csv`;
 
 interface CargoRow {
     id: string;
     name: string;
     fee: string;
+    /** 這裡不會改成本，但寫回時要原樣留著 */
+    cost: string;
 }
 
 export interface UnsetDeliveryFeeDialogOptions {
@@ -149,13 +151,13 @@ export async function openUnsetDeliveryFeeDialog(
     queueMicrotask(() => feeInput.focus());
 }
 
-async function persistFee(existing: CargoRow[], productName: string, feeRaw: string): Promise<void> {
+export async function persistFee(existing: CargoRow[], productName: string, feeRaw: string): Promise<void> {
     const idx = existing.findIndex((r) => r.name === productName);
     let next: CargoRow[];
     if (idx >= 0) {
         next = existing.map((r, i) => (i === idx ? {...r, fee: feeRaw} : r));
     } else {
-        next = [...existing, {id: '', name: productName, fee: feeRaw}];
+        next = [...existing, {id: '', name: productName, fee: feeRaw, cost: ''}];
     }
     const csv = serializeCargoCsv(next);
     localSettings.setCargoSort(csv);
@@ -163,7 +165,7 @@ async function persistFee(existing: CargoRow[], productName: string, feeRaw: str
     await loadSortingList();
 }
 
-async function readCargoRows(): Promise<CargoRow[]> {
+export async function readCargoRows(): Promise<CargoRow[]> {
     const overridden = localSettings.getCargoSort();
     if (overridden !== null) return parseCargoCsv(overridden);
 
@@ -183,12 +185,13 @@ function parseCargoCsv(text: string): CargoRow[] {
         const name = String(row[1] ?? '').trim();
         const fee = String(row[2] ?? '').trim();
         if (name.length === 0) continue;
-        out.push({id, name, fee});
+        const cost = String(row[3] ?? '').trim();
+        out.push({id, name, fee, cost});
     }
     return out;
 }
 
 function serializeCargoCsv(rows: CargoRow[]): string {
-    const body = rows.map((r) => [r.id, r.name, r.fee]);
+    const body = rows.map((r) => [r.id, r.name, r.fee, r.cost]);
     return Papa.unparse([CARGO_HEADER.slice(), ...body], {newline: '\n'});
 }
