@@ -8,6 +8,7 @@ import {
     isHiddenTabRevealed,
     jumpToSettingsSubtab,
     onSidebarChange,
+    redirectLegacyHash,
     renderSideNav,
     resolveInitialTab,
     revealHiddenTab,
@@ -18,7 +19,6 @@ import {
 import {renderPlaceholderPanel} from '@/tabs/placeholder';
 import {renderBillReformatPanel} from '@/tabs/bill-reformat';
 import {renderBillOverviewPanel} from '@/tabs/bill-overview';
-import {renderBankNameFormatPanel} from '@/tabs/bank-name-format';
 import {renderBankCollectPanel} from '@/tabs/bank-collect';
 import {renderDailyCountPanel} from '@/tabs/daily-count';
 import {renderCashStoresPanel} from '@/tabs/cash-stores';
@@ -72,13 +72,15 @@ async function bootstrap(): Promise<void> {
     console.error('成本搬移失敗', err);
   }
 
+  // 要在建立各分頁之前：各分頁自己也會讀網址、聽網址變更，先換好才不會有人看到舊網址
+  redirectLegacyHash();
+  window.addEventListener('hashchange', redirectLegacyHash);
+
   for (const tab of TABS) {
     if (tab.id === 'bill') {
         mainHost.appendChild(renderBillReformatPanel(tab));
     } else if (tab.id === 'overview') {
         mainHost.appendChild(renderBillOverviewPanel(tab));
-    } else if (tab.id === 'bank') {
-      mainHost.appendChild(renderBankNameFormatPanel(tab));
     } else if (tab.id === 'bank-v2') {
         mainHost.appendChild(renderBankCollectPanel(tab));
     } else if (tab.id === 'daily') {

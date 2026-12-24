@@ -5,7 +5,7 @@
  *  - bill：帳單 .xlsx 解析後的客戶清單（提供應收）
  *  - bankResult：銀行對帳單 .csv/.xlsx 解析後的逐筆配對結果（提供已收）
  *  - bankInfos：末五碼對照表（提供 storeCode → CustomerModel.code 連結；目前 service 內僅作型別語義紀錄，
- *               實際配對在 bankResult.rows[i].matches 已由 matchTransRecord 完成）
+ *               實際配對在 bankResult.rows[i].matches 已由呼叫端完成）
  *
  * 配對策略（嚴格 storeCode）：
  *  - 一筆交易 matches.length === 1 且 matches[0].storeCode 非空 → 計入該 storeCode 對應客戶的「已收」

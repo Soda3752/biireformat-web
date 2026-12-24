@@ -9,7 +9,7 @@ import Papa from 'papaparse';
  *
  * 兩種格式都輸出統一的 string[][]（與桌面版 List<List<String>> 等價），
  * 第一列為標題（日期, 摘要, 幣別, 支出金額, 存入金額, 餘額, 備註, 轉出入帳號, 註記）。
- * 後續 bank-match-service / bank-name-writer 對 CSV 與 XLSX 來源一視同仁。
+ * 後續對帳流程對 CSV 與 XLSX 來源一視同仁。
  */
 export const parseTransRecord = async (file: File): Promise<string[][]> => {
   const lower = file.name.toLowerCase();
@@ -34,7 +34,7 @@ export const parseTransRecord = async (file: File): Promise<string[][]> => {
  *   - 每個欄位值前綴 \t、日期為民國年含時間（115/05/12 05:02:45）、金額帶 .00
  *
  * 與標準 9 欄銀行 CSV（日期, 摘要, 幣別, 支出金額, 存入金額, 餘額, 備註, 轉出入帳號, 註記）
- * 欄位數與順序皆不同，下游 bank-match-service 取「最後一個非空欄」當配對目標、
+ * 欄位數與順序皆不同，下游對帳流程取「最後一個非空欄」當配對目標、
  * 取 raw[4] 當存入金額，因此這裡把郵局 6 欄重新映射到標準 9 欄：
  *
  *   郵局「備註」（含對方帳號末五碼或對方銀行/姓名）→ 標準「註記」（最後一欄、配對目標）

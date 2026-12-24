@@ -1,10 +1,10 @@
 /**
  * 「對帳催款」合併分頁：網址對應、隱藏紀錄相容、哪些檔要帶進催款。bun test tests/bank-collect.test.ts
  */
-import {describe, expect, test} from 'bun:test';
+import {afterEach, describe, expect, test} from 'bun:test';
 import {filesToHandOff, handoffMessage, isQuiet, reconciledFiles} from '../src/domain/auto-collect/bank-handoff';
 import {hashOfView, hiddenRecordIds, isHiddenByRecord, viewOfHash} from '../src/ui/tab-views';
-import {TABS} from '../src/ui/tabs';
+import {redirectLegacyHash, resolveInitialTab, TABS} from '../src/ui/tabs';
 
 describe('網址與選單', () => {
     test('兩個舊網址各開一邊，其他網址不屬於這個分頁', () => {
@@ -15,11 +15,13 @@ describe('網址與選單', () => {
         expect([hashOfView('bank'), hashOfView('collect')]).toEqual(['#bank-v2', '#auto-collect']);
     });
 
-    test('選單只剩一個「對帳催款」，接在舊的「對帳」後面', () => {
+    test('選單只有「對帳催款」，沒有舊的「對帳」', () => {
         const ids = TABS.map((t) => t.id);
         expect(ids).not.toContain('auto-collect');
-        expect(TABS[ids.indexOf('bank') + 1]).toMatchObject({id: 'bank-v2', label: '對帳催款'});
-        expect(TABS.find((t) => t.id === 'bank')!.label).toBe('對帳');
+        expect(ids).not.toContain('bank');
+        expect(TABS.map((t) => t.label)).not.toContain('對帳');
+        expect(TABS.map((t) => t.hash)).not.toContain('#bank');
+        expect(TABS.filter((t) => t.id === 'bank-v2')).toMatchObject([{label: '對帳催款', hash: '#bank-v2'}]);
     });
 
     test('兩個舊項目都被隱藏，合併後才隱藏；其他分頁照舊', () => {
@@ -29,8 +31,62 @@ describe('網址與選單', () => {
         expect(hidden('auto-collect')).toBe(false);
         expect(hidden('bank-v2', 'auto-collect')).toBe(true);
         expect(hiddenRecordIds('bank-v2')).toEqual(['bank-v2', 'auto-collect']);
-        expect(isHiddenByRecord('bank', new Set(['bank']))).toBe(true);
-        expect(isHiddenByRecord('bank', new Set(['bank-v2', 'auto-collect']))).toBe(false);
+        expect(isHiddenByRecord('bill', new Set(['bill']))).toBe(true);
+        expect(isHiddenByRecord('bill', new Set(['bank-v2', 'auto-collect']))).toBe(false);
+    });
+});
+
+describe('已移除的舊「對帳」分頁', () => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const original = {window: g.window, localStorage: g.localStorage};
+    afterEach(() => {
+        for (const [k, v] of Object.entries(original)) {
+            if (v === undefined) delete g[k];
+            else g[k] = v;
+        }
+    });
+
+    const openHash = (hash: string) => {
+        const location = {hash};
+        g.window = {location, history: {replaceState: (_s: unknown, _t: string, next: string) => { location.hash = next; }}};
+        return location;
+    };
+
+    test('舊網址 #bank 換成對帳催款的「對帳」那一邊', () => {
+        const location = openHash('#bank');
+        expect(resolveInitialTab()).toBe('bank-v2');
+        redirectLegacyHash();
+        expect(location.hash).toBe('#bank-v2');
+        expect(viewOfHash(location.hash)).toBe('bank');
+        expect(resolveInitialTab()).toBe('bank-v2');
+    });
+
+    test('代送費舊網址照舊到帳單；其他網址不動', () => {
+        const delivery = openHash('#delivery');
+        redirectLegacyHash();
+        expect(delivery.hash).toBe('#bill');
+        for (const hash of ['#bank-v2', '#auto-collect', '#settings', '#overview', '#沒有這頁', '']) {
+            const location = openHash(hash);
+            redirectLegacyHash();
+            expect(location.hash).toBe(hash);
+        }
+    });
+
+    test('隱藏紀錄裡殘留的 bank 不影響對帳催款，存檔也不會被清掉', async () => {
+        const store = new Map([['bii.sidebar.hidden', '["bank","daily"]']]);
+        g.localStorage = {getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v)};
+        // 隱藏紀錄在模組載入時讀一次，所以另外載入一份
+        const specifier = '../src/ui/tabs?legacy-bank-record';
+        const tabs: typeof import('../src/ui/tabs') = await import(specifier);
+        expect(tabs.isTabUserHidden('daily')).toBe(true);
+        expect(tabs.isTabUserHidden('bank-v2')).toBe(false);
+        expect(tabs.listConfigurableTabs().map((t) => t.id)).not.toContain('bank');
+        expect(store.get('bii.sidebar.hidden')).toBe('["bank","daily"]');
+        tabs.setTabUserHidden('bank-v2', true);
+        expect(tabs.isTabUserHidden('bank-v2')).toBe(true);
+        tabs.setTabUserHidden('bank-v2', false);
+        expect(tabs.isTabUserHidden('bank-v2')).toBe(false);
+        expect(JSON.parse(store.get('bii.sidebar.hidden')!)).toEqual(['bank', 'daily']);
     });
 });
 

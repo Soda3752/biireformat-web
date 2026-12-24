@@ -42,7 +42,7 @@ const TAB_DEFS: ReadonlyArray<{ key: TabKey; label: string }> = [
 const DEFAULT_TAB: TabKey = 'matched';
 
 /**
- * 銀行 CSV 預期欄位順序（與 trans-record-reader / bank-name-writer 對齊）。
+ * 銀行 CSV 預期欄位順序（與 trans-record-reader 對齊）。
  * 當原始 CSV 缺 header 時做為 tooltip 欄位名稱備援。
  */
 const DEFAULT_BANK_HEADER: ReadonlyArray<string> = [

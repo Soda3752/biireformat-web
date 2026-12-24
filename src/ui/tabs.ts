@@ -12,7 +12,6 @@ export interface TabDefinition {
 export const TABS: readonly TabDefinition[] = [
   { id: 'bill', label: '帳單', icon: 'receipt', hash: '#bill' },
   { id: 'overview', label: '明細', icon: 'list', hash: '#overview' },
-  { id: 'bank', label: '對帳', icon: 'bank', hash: '#bank' },
     {id: BANK_COLLECT_TAB_ID, label: '對帳催款', icon: 'bank', hash: '#bank-v2'},
     {id: 'daily', label: '單日數量', icon: 'clipboard-list', hash: '#daily'},
     {id: 'cash-stores', label: '現金店家統計', icon: 'cash', hash: '#cash-stores'},
@@ -34,8 +33,8 @@ export const TABS: readonly TabDefinition[] = [
 
 const DEFAULT_TAB_ID = 'bill';
 
-/** 已移除分頁的舊網址 → 現在的分頁（代送費已併入帳單頁）。 */
-const LEGACY_HASH_TAB: Readonly<Record<string, string>> = {'#delivery': 'bill'};
+/** 已移除分頁的舊網址 → 現在的分頁（代送費已併入帳單頁；舊「對帳」改用「對帳催款」的對帳那一邊）。 */
+const LEGACY_HASH_TAB: Readonly<Record<string, string>> = {'#delivery': 'bill', '#bank': BANK_COLLECT_TAB_ID};
 
 const REVEALED_STORAGE_KEY = 'revealed-hidden-tabs';
 
@@ -198,6 +197,13 @@ export function resolveInitialTab(): string {
   if (found && isTabVisible(found)) return found.id;
   if (LEGACY_HASH_TAB[hash]) return LEGACY_HASH_TAB[hash];
   return DEFAULT_TAB_ID;
+}
+
+/** 目前是已移除分頁的舊網址時，直接換成現在分頁的網址（不留上一頁紀錄）。 */
+export function redirectLegacyHash(): void {
+  const tabId = LEGACY_HASH_TAB[window.location.hash];
+  const hash = tabId && TABS.find((t) => t.id === tabId)?.hash;
+  if (hash) window.history.replaceState(null, '', hash);
 }
 
 /** 一個分頁有好幾個網址時（對帳催款），記住目前是哪一個，從選單點回來才會停在同一邊。 */

@@ -5,8 +5,8 @@
  *  - multi-match：使用者修正其中一筆 BankInfo（改末五碼避免衝突 / 改客戶名稱）
  *  - no-store-code：補上店家編號
  *
- * 與 bank-add-dialog 的差異：
- *  - 多了「店家編號」欄位（必填可空，由使用者控制）
+ * 規則：
+ *  - 有「店家編號」欄位（必填可空，由使用者控制）
  *  - 儲存時用 (customerName, customerLine, lastFiveDigit) 三元組定位原始 row 並 replace
  *  - 若編輯後內容與其他既有 row 完全相同 → 拒絕儲存，避免造成重複
  */
