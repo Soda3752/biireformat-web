@@ -1,0 +1,221 @@
+/* ========== 現金店家統計分頁 ========== */
+
+.cash-list {
+    margin-bottom: var(--space-6);
+    padding: var(--space-4);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+}
+
+.cash-list > details > summary {
+    cursor: pointer;
+    color: var(--color-text-secondary);
+}
+
+.cash-list > details {
+    margin-top: var(--space-3);
+}
+
+.cash-list-summary {
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-text-primary);
+}
+
+.cash-list-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    margin-top: var(--space-4);
+}
+
+.cash-search {
+    max-width: 360px;
+}
+
+.cash-pending {
+    margin-bottom: var(--space-6);
+    padding: var(--space-4);
+    background-color: var(--color-warning-soft);
+    border: 2px solid var(--color-warning);
+    border-radius: var(--radius-md);
+}
+
+.cash-pending[hidden] {
+    display: none;
+}
+
+.cash-pending-title {
+    margin: 0;
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-bold);
+}
+
+.cash-pending .metric-date-hint {
+    color: var(--color-text-primary);
+}
+
+.cash-pending-group {
+    margin-top: var(--space-4);
+}
+
+.cash-pending-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.cash-pending-rows {
+    max-height: 320px;
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    overflow: auto;
+    list-style: none;
+    background-color: var(--color-surface);
+    border-radius: var(--radius-md);
+}
+
+.cash-pending-rows > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);
+}
+
+.cash-pending-rows > li + li {
+    border-top: 1px solid var(--color-border);
+}
+
+.cash-pending-name {
+    flex: 1 1 160px;
+}
+
+.cash-list .notice-banner {
+    margin: var(--space-3) 0 0;
+}
+
+.cash-list-body > div:empty,
+.cash-files[hidden] {
+    display: none;
+}
+
+.cash-notice-list {
+    margin: 0;
+    padding-left: var(--space-5);
+}
+
+.cash-add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3);
+}
+
+.cash-add .app-form-row {
+    flex: 0 1 200px;
+}
+
+.cash-list-scroll {
+    max-height: 320px;
+    overflow: auto;
+}
+
+.cash-table-wrap {
+    margin-bottom: var(--space-4);
+    overflow-x: auto;
+}
+
+.cash-table th,
+.cash-table td {
+    padding: var(--space-2) var(--space-4);
+    white-space: nowrap;
+}
+
+.cash-table .is-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.cash-table .cash-line-row td,
+.cash-table .cash-subtotal-row td {
+    font-weight: var(--font-weight-semibold);
+    background-color: var(--color-surface-hover);
+}
+
+.cash-table .cash-subtotal-row td {
+    border-bottom: 2px solid var(--color-border-strong);
+}
+
+.cash-table .cash-total-row td {
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-bold);
+    background-color: var(--color-primary-soft);
+}
+
+.cash-tax-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    cursor: pointer;
+}
+
+.cash-stores-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+}
+
+.cash-others {
+    margin-bottom: var(--space-6);
+}
+
+.cash-others > summary {
+    cursor: pointer;
+    color: var(--color-text-secondary);
+}
+
+.cash-share-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+}
+
+.cash-import-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.cash-import-notice > div {
+    flex: 1 1 240px;
+}
+
+.cash-import-counts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-3);
+    text-align: center;
+}
+
+.cash-import-counts > div {
+    padding: var(--space-3);
+    background-color: var(--color-surface-hover);
+    border-radius: var(--radius-md);
+}
+
+.cash-import-counts strong {
+    display: block;
+    font-size: var(--font-size-lg);
+}
+
+.cash-import-group ul {
+    max-height: 160px;
+    margin: var(--space-1) 0 0;
+    padding-left: var(--space-5);
+    overflow: auto;
+}

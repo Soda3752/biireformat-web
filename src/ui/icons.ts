@@ -25,7 +25,8 @@ export type IconName =
     | 'row-insert-below'
     | 'maximize'
     | 'transfer'
-    | 'clipboard-list';
+    | 'clipboard-list'
+    | 'cash';
 
 const PATHS: Record<IconName, string> = {
   receipt:
@@ -73,6 +74,9 @@ const PATHS: Record<IconName, string> = {
         '<line x1="4" y1="7" x2="20" y2="7"/><line x1="12" y1="13" x2="12" y2="21"/><line x1="8" y1="17" x2="16" y2="17"/>',
     'clipboard-list':
         '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="15" y2="16"/>',
+    // 鈔票
+    cash:
+        '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
     // 上下兩支反向箭頭：把資料從一邊搬到另一邊
     transfer:
         '<polyline points="14 4 18 8 14 12"/><line x1="18" y1="8" x2="4" y2="8"/><polyline points="10 12 6 16 10 20"/><line x1="6" y1="16" x2="20" y2="16"/>',

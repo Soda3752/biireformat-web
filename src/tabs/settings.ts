@@ -419,7 +419,7 @@ function openSettingsImportConfirmDialog(filename: string, payload: SettingsExpo
           <div><span class="settings-import-meta-label">匯出時間</span>${escapeHtml(formatExportedAt(payload.exportedAt))}</div>
         </div>
         <p class="settings-import-warning">
-          匯入後將以此檔案內容<strong>整包覆寫</strong>目前所有 6 份設定，操作不可復原。<br>
+          匯入後將以此檔案內容<strong>整包覆寫</strong>目前的所有設定，操作不可復原。<br>
           標示為「不覆寫」的項目會清除現有覆寫並回到內建預設值。
         </p>
         <ul class="settings-import-list">

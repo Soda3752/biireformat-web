@@ -21,6 +21,7 @@ import {renderBillOverviewPanel} from '@/tabs/bill-overview';
 import {renderBankNameFormatPanel} from '@/tabs/bank-name-format';
 import {renderBankCollectPanel} from '@/tabs/bank-collect';
 import {renderDailyCountPanel} from '@/tabs/daily-count';
+import {renderCashStoresPanel} from '@/tabs/cash-stores';
 import {renderHandfillPanel} from '@/tabs/handfill';
 import {renderHandfillTransferPanel} from '@/tabs/handfill-transfer';
 import {renderSfShippingPanel} from '@/tabs/sf-shipping';
@@ -82,6 +83,8 @@ async function bootstrap(): Promise<void> {
         mainHost.appendChild(renderBankCollectPanel(tab));
     } else if (tab.id === 'daily') {
       mainHost.appendChild(renderDailyCountPanel(tab));
+    } else if (tab.id === 'cash-stores') {
+      mainHost.appendChild(renderCashStoresPanel(tab));
     } else if (tab.id === 'handfill') {
         mainHost.appendChild(renderHandfillPanel(tab));
     } else if (tab.id === 'handfill-transfer') {

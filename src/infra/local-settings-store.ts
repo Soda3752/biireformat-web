@@ -10,6 +10,8 @@
  * - clear → 移除覆寫，下次回退到內建
  */
 
+import Papa from 'papaparse';
+
 const STORAGE_KEYS = {
     cargoSort: 'bii.settings.cargoSort.csv',
     dailyReportList: 'bii.settings.dailyReportList.csv',
@@ -19,6 +21,7 @@ const STORAGE_KEYS = {
     defaultExcludedCustomers: 'bii.settings.defaultExcludedCustomers.csv',
     orderSkipBill: 'bii.settings.customerOrderSkip.bill.csv',
     orderSkipOverview: 'bii.settings.customerOrderSkip.overview.csv',
+    cashStores: 'bii.settings.cashStores.csv',
 } as const;
 
 /** 舊版單一 customerOrder key，僅供 customer-order-loader 做一次性遷移使用。 */
@@ -138,6 +141,17 @@ export const localSettings = {
     setOrderSkipOverview(csv: string): void {
         writeKey('orderSkipOverview', csv);
     },
+
+    /** 現金店家名單（含使用者手動增減的紀錄），格式見 domain/cash-store-list.ts。 */
+    getCashStores(): string | null {
+        return readKey('cashStores');
+    },
+    setCashStores(csv: string): void {
+        writeKey('cashStores', csv);
+    },
+    clearCashStores(): void {
+        removeKey('cashStores');
+    },
 };
 
 // ============================================================================
@@ -164,6 +178,7 @@ export interface SettingsExportPayload {
     defaultExcludedCustomers: string | null;
     orderSkipBill: string | null;
     orderSkipOverview: string | null;
+    cashStores: string | null;
     sfShippingSettings: string | null;
     sfFavoriteReceivers: string | null;
 }
@@ -177,6 +192,7 @@ const EXPORT_KEYS: ReadonlyArray<Exclude<keyof SettingsExportPayload, 'version' 
     'defaultExcludedCustomers',
     'orderSkipBill',
     'orderSkipOverview',
+    'cashStores',
     'sfShippingSettings',
     'sfFavoriteReceivers',
 ];
@@ -217,6 +233,7 @@ export function exportAllSettings(): SettingsExportPayload {
         defaultExcludedCustomers: readKey('defaultExcludedCustomers'),
         orderSkipBill: readKey('orderSkipBill'),
         orderSkipOverview: readKey('orderSkipOverview'),
+        cashStores: readKey('cashStores'),
         sfShippingSettings: readRawKey(SF_SHIPPING_SETTINGS_KEY),
         sfFavoriteReceivers: readRawKey(SF_FAVORITE_RECEIVERS_KEY),
     };
@@ -250,6 +267,7 @@ export function parseSettingsExportPayload(raw: unknown): SettingsExportPayload 
         defaultExcludedCustomers: null,
         orderSkipBill: null,
         orderSkipOverview: null,
+        cashStores: null,
         sfShippingSettings: null,
         sfFavoriteReceivers: null,
     };
@@ -264,10 +282,14 @@ export function parseSettingsExportPayload(raw: unknown): SettingsExportPayload 
     return result;
 }
 
-/** 整包覆寫：欄位為 string → 寫入；欄位為 null → 清除（回退到內建預設）。 */
+/**
+ * 整包覆寫：欄位為 string → 寫入；欄位為 null → 清除（回退到內建預設）。
+ * 例外：現金店家名單沒有內建預設，匯入檔沒有這一項（例如舊版匯出的檔）時保留現有名單。
+ */
 export function importAllSettings(payload: SettingsExportPayload): void {
     for (const key of EXPORT_KEYS) {
         const value = payload[key];
+        if (key === 'cashStores' && value === null) continue;
         if (key === 'sfShippingSettings') {
             if (typeof value === 'string') writeRawKey(SF_SHIPPING_SETTINGS_KEY, value);
             else removeRawKey(SF_SHIPPING_SETTINGS_KEY);
@@ -295,6 +317,7 @@ export function summarizeImportPayload(payload: SettingsExportPayload): {
         defaultExcludedCustomers: '預設排除店家',
         orderSkipBill: '帳單客戶不加入順序',
         orderSkipOverview: '明細客戶不加入順序',
+        cashStores: '現金店家名單',
         sfShippingSettings: '順豐託運單設定',
         sfFavoriteReceivers: '收件人最愛',
     };
@@ -310,7 +333,9 @@ export function summarizeImportPayload(payload: SettingsExportPayload): {
                             : 0
                         : key === 'sfFavoriteReceivers'
                             ? countJsonArrayItems(value)
-                            : countCsvDataRows(value)
+                            : key === 'cashStores'
+                                ? countCashStores(value)
+                                : countCsvDataRows(value)
                     : null,
         };
     });
@@ -324,6 +349,11 @@ function countCsvDataRows(csv: string): number {
         if (lines[i].trim().length > 0) count += 1;
     }
     return count;
+}
+
+/** 名單也記了不是現金的店，只數第 3 欄（現金）為 1 的。 */
+function countCashStores(csv: string): number {
+    return Papa.parse<string[]>(csv, {skipEmptyLines: true}).data.slice(1).filter((r) => r[2] === '1').length;
 }
 
 function countJsonArrayItems(json: string): number {
