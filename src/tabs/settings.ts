@@ -55,6 +55,7 @@ import {equalsBankInfo} from '@/domain/models/bank-info';
 import {autoLastFiveOf, LASTFIVE_CHANGED_EVENT, loadAutoLastFive, saveAutoLastFive} from '@/domain/reconcile-lastfive-sync';
 import {parseBankInfo as parseBankInfoXlsx} from '@/readers/bank-info-reader';
 import {readXlsxAsRows} from '@/infra/excel-codec';
+import {openFullBackupDialog} from '@/ui/full-backup-dialog';
 import {icon} from '@/ui/icons';
 import {showToast} from '@/ui/toast';
 import type {TabDefinition} from '@/ui/tabs';
@@ -181,6 +182,9 @@ export function renderSettingsPanel(tab: TabDefinition): HTMLElement {
           </button>
           <button type="button" class="btn btn-secondary" data-role="settings-import-all">
             <span class="btn-icon">${icon('upload', 16)}</span>匯入全部設定
+          </button>
+          <button type="button" class="btn btn-secondary" data-role="settings-full-backup">
+            <span class="btn-icon">${icon('download', 16)}</span>完整備份
           </button>
           <input type="file" accept="application/json,.json" data-role="settings-import-all-file" hidden />
         </div>
@@ -339,6 +343,9 @@ function bindGlobalIO(panel: HTMLElement): void {
     const exportBtn = panel.querySelector<HTMLButtonElement>('[data-role="settings-export-all"]')!;
     const importBtn = panel.querySelector<HTMLButtonElement>('[data-role="settings-import-all"]')!;
     const fileInput = panel.querySelector<HTMLInputElement>('[data-role="settings-import-all-file"]')!;
+
+    panel.querySelector<HTMLButtonElement>('[data-role="settings-full-backup"]')!
+        .addEventListener('click', openFullBackupDialog);
 
     exportBtn.addEventListener('click', () => {
         try {

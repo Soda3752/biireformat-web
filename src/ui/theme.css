@@ -1131,6 +1131,15 @@ p {
     overflow: hidden;
 }
 
+/* 對話框內容是直向 flex，清單不設這個會被壓扁、看不到後面幾列 */
+.full-backup-list {
+    flex-shrink: 0;
+}
+
+.full-backup-warning {
+    margin-bottom: 0;
+}
+
 .settings-import-row {
     display: flex;
     align-items: center;
