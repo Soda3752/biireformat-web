@@ -7,6 +7,8 @@ interface ToastOptions {
   message: string;
   variant?: ToastVariant;
   duration?: number;
+  /** 提示裡的按鈕；按了就關掉提示。 */
+  action?: { label: string; onClick: () => void };
 }
 
 const VARIANT_ICON: Record<ToastVariant, IconName> = {
@@ -41,6 +43,7 @@ export function showToast(options: ToastOptions): void {
     <div class="toast-body">
       ${options.title ? `<div class="toast-title">${escapeHtml(options.title)}</div>` : ''}
       <div>${escapeHtml(options.message)}</div>
+      ${options.action ? `<button type="button" class="btn btn-secondary btn-sm toast-action">${escapeHtml(options.action.label)}</button>` : ''}
     </div>
     <button class="toast-close" aria-label="關閉">${icon('close', 14)}</button>
   `;
@@ -51,6 +54,10 @@ export function showToast(options: ToastOptions): void {
   };
 
   el.querySelector<HTMLButtonElement>('.toast-close')?.addEventListener('click', dismiss);
+  el.querySelector<HTMLButtonElement>('.toast-action')?.addEventListener('click', () => {
+    dismiss();
+    options.action?.onClick();
+  });
   root.appendChild(el);
 
   if (duration > 0) {

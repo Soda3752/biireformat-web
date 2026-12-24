@@ -814,8 +814,15 @@
 
 /* 窄螢幕：側邊選單佔掉大半寬度，縮小這個分頁的留白，字卡裡的按鈕才放得下 */
 @media (max-width: 640px) {
-    .main:has(> .auto-collect.is-active) { padding: var(--space-3); }
+    .main:has(> .is-active > .auto-collect:not([hidden])) { padding: var(--space-3); }
     .auto-collect > .card { padding: var(--space-3); }
     .auto-collect .ac-card { padding: var(--space-2); }
     .auto-collect .metric-grid { grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
+}
+
+/* 「對帳／催款」切換列（樣式沿用設定頁的子分頁）：窄螢幕縮小左右留白，字不折行 */
+.bank-collect-switch .settings-subnav-item { white-space: nowrap; }
+
+@media (max-width: 560px) {
+    .bank-collect-switch .settings-subnav-item { padding-inline: var(--space-3); }
 }

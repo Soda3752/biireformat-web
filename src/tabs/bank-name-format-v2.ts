@@ -55,6 +55,7 @@ import {
 import {getBankInfos, loadBankInfos} from '@/domain/bank-info-loader';
 import {confirmedTag, fillLabel, okLabel} from '@/domain/reconcile-labels';
 import {addConfirmedLastFive, removeConfirmedLastFive} from '@/domain/reconcile-lastfive-sync';
+import type {StmtSavedHandler} from '@/domain/auto-collect/bank-handoff';
 import {restoreExternalLinks} from '@/domain/xlsx-external-links';
 import {localSettings} from '@/infra/local-settings-store';
 import {parseTransRecord} from '@/readers/trans-record-reader';
@@ -149,7 +150,7 @@ const escapeHtml = (t: unknown): string => String(t ?? '')
 const isGenericKey = (k: string): boolean => !/\*\*\d{4}\*/.test(k)
     && (/^(青坊|漢堡|麵包|麵包錢|貨款|青坊.*|.*月.*貨款|.*月初貨款|.*月底貨款)$/.test(k) || k.length <= 2);
 
-export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
+export function renderBankNameFormatV2Panel(tab: TabDefinition, onSaved?: StmtSavedHandler, onStmtsLoaded?: (files: File[]) => void): HTMLElement {
     const panel = document.createElement('section');
     panel.className = 'tab-panel';
     panel.dataset.tabId = tab.id;
@@ -468,6 +469,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         hint: '可放多個月（例：9月、8月、7月），放越多個月越能對出付舊帳的客人；接續對帳時放上次下載的檔',
         accept: `.xlsx,${XLSX_MIME}`,
         multiple: true,
+        onBatchDone: onStmtsLoaded,
         onFile: async (file) => {
             try {
                 const buf = await file.arrayBuffer();
@@ -1658,6 +1660,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
                 title: `已觸發 ${files.length} 份下載`,
                 message: '瀏覽器可能會問是否允許下載多個檔案，請按允許；舊檔需自行刪除',
             });
+            onSaved?.(files);
             return;
         }
 
@@ -1722,6 +1725,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
             // 部分失敗時維持原底稿，重按一次會用同一份底稿整批重寫
             if (!failed.length) entry.buf = f.data;
         }
+        onSaved?.(files, written);
         // 底稿換了：重新對帳，已存進去的入帳變成「處理過」自動略過
         if (!failed.length) void rebuild();
         renderDownloads();
@@ -1770,6 +1774,7 @@ export function renderBankNameFormatV2Panel(tab: TabDefinition): HTMLElement {
         if (!f) return;
         saveAs(new Blob([f.data], {type: XLSX_MIME}), f.filename);
         showToast({variant: 'success', title: '已輸出', message: f.filename});
+        onSaved?.([f]);
     });
 
     downloadAcctBtn.addEventListener('click', () => void withBusy(downloadAcctBtn, async () => {

@@ -11,6 +11,8 @@ export interface DropZoneOptions {
      */
     multiple?: boolean;
   onFile: (file: File) => Promise<void> | void;
+    /** multiple 專用：這次放的檔全部處理完後呼叫一次，只給 onFile 成功（沒丟錯）的檔；全部失敗就不呼叫。 */
+    onBatchDone?: (files: File[]) => void;
 }
 
 export interface DropZoneController {
@@ -101,13 +103,16 @@ export function createDropZone(options: DropZoneOptions): DropZoneController {
 
     const handleFiles = async (files: File[]) => {
         if (multiple) {
+            const done: File[] = [];
             for (const file of files) {
                 try {
                     await options.onFile(file);
+                    done.push(file);
                 } catch (err) {
                     console.error(err);
                 }
             }
+            if (done.length) options.onBatchDone?.(done);
             return;
         }
         const file = files[0];

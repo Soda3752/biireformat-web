@@ -569,6 +569,10 @@ p {
   flex-shrink: 0;
 }
 
+.toast-action {
+  margin-top: var(--space-2);
+}
+
 .toast-close:hover {
   background-color: var(--color-surface-hover);
   color: var(--color-text-primary);

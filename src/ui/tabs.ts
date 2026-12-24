@@ -1,4 +1,5 @@
 import {icon, type IconName} from './icons';
+import {BANK_COLLECT_TAB_ID, hiddenRecordIds, isHiddenByRecord, viewOfHash} from './tab-views';
 
 export interface TabDefinition {
   id: string;
@@ -12,8 +13,7 @@ export const TABS: readonly TabDefinition[] = [
   { id: 'bill', label: '帳單', icon: 'receipt', hash: '#bill' },
   { id: 'overview', label: '明細', icon: 'list', hash: '#overview' },
   { id: 'bank', label: '對帳', icon: 'bank', hash: '#bank' },
-    {id: 'bank-v2', label: '對帳 2.0', icon: 'bank', hash: '#bank-v2'},
-    {id: 'auto-collect', label: '自動催款', icon: 'list', hash: '#auto-collect'},
+    {id: BANK_COLLECT_TAB_ID, label: '對帳催款', icon: 'bank', hash: '#bank-v2'},
     {id: 'daily', label: '單日數量', icon: 'clipboard-list', hash: '#daily'},
     {id: 'handfill', label: '生成手填本', icon: 'document', hash: '#handfill'},
     {id: 'handfill-transfer', label: '手填本搬移', icon: 'transfer', hash: '#handfill-transfer'},
@@ -122,14 +122,16 @@ export function isTabLockedVisible(tabId: string): boolean {
 }
 
 export function isTabUserHidden(tabId: string): boolean {
-  return !ALWAYS_VISIBLE_TAB_IDS.has(tabId) && userHiddenTabs.has(tabId);
+  return !ALWAYS_VISIBLE_TAB_IDS.has(tabId) && isHiddenByRecord(tabId, userHiddenTabs);
 }
 
 export function setTabUserHidden(tabId: string, hidden: boolean): void {
   if (ALWAYS_VISIBLE_TAB_IDS.has(tabId)) return;
-  if (hidden === userHiddenTabs.has(tabId)) return;
-  if (hidden) userHiddenTabs.add(tabId);
-  else userHiddenTabs.delete(tabId);
+  if (hidden === isTabUserHidden(tabId)) return;
+  for (const id of hiddenRecordIds(tabId)) {
+    if (hidden) userHiddenTabs.add(id);
+    else userHiddenTabs.delete(id);
+  }
   persistUserHidden();
   notifySidebarChange();
 }
@@ -191,14 +193,21 @@ export function setActiveTab(navHost: HTMLElement, panelHost: HTMLElement, tabId
 
 export function resolveInitialTab(): string {
   const hash = window.location.hash;
-  const found = TABS.find((t) => t.hash === hash);
+  const found = TABS.find((t) => t.hash === hash || (t.id === BANK_COLLECT_TAB_ID && viewOfHash(hash) !== null));
   if (found && isTabVisible(found)) return found.id;
   if (LEGACY_HASH_TAB[hash]) return LEGACY_HASH_TAB[hash];
   return DEFAULT_TAB_ID;
 }
 
+/** 一個分頁有好幾個網址時（對帳催款），記住目前是哪一個，從選單點回來才會停在同一邊。 */
+const currentHashes = new Map<string, string>();
+
+export function rememberTabHash(tabId: string, hash: string): void {
+  currentHashes.set(tabId, hash);
+}
+
 export function tabHash(tabId: string): string {
-  return TABS.find((t) => t.id === tabId)?.hash ?? `#${DEFAULT_TAB_ID}`;
+  return currentHashes.get(tabId) ?? TABS.find((t) => t.id === tabId)?.hash ?? `#${DEFAULT_TAB_ID}`;
 }
 
 /**

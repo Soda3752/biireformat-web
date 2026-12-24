@@ -19,8 +19,7 @@ import {renderPlaceholderPanel} from '@/tabs/placeholder';
 import {renderBillReformatPanel} from '@/tabs/bill-reformat';
 import {renderBillOverviewPanel} from '@/tabs/bill-overview';
 import {renderBankNameFormatPanel} from '@/tabs/bank-name-format';
-import {renderBankNameFormatV2Panel} from '@/tabs/bank-name-format-v2';
-import {renderAutoCollectPanel} from '@/tabs/auto-collect';
+import {renderBankCollectPanel} from '@/tabs/bank-collect';
 import {renderDailyCountPanel} from '@/tabs/daily-count';
 import {renderHandfillPanel} from '@/tabs/handfill';
 import {renderHandfillTransferPanel} from '@/tabs/handfill-transfer';
@@ -80,9 +79,7 @@ async function bootstrap(): Promise<void> {
     } else if (tab.id === 'bank') {
       mainHost.appendChild(renderBankNameFormatPanel(tab));
     } else if (tab.id === 'bank-v2') {
-        mainHost.appendChild(renderBankNameFormatV2Panel(tab));
-    } else if (tab.id === 'auto-collect') {
-        mainHost.appendChild(renderAutoCollectPanel(tab));
+        mainHost.appendChild(renderBankCollectPanel(tab));
     } else if (tab.id === 'daily') {
       mainHost.appendChild(renderDailyCountPanel(tab));
     } else if (tab.id === 'handfill') {

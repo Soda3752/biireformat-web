@@ -1,7 +1,7 @@
 /**
- * 自動催款分頁（對應獨立工具 auto-collect）。
+ * 「對帳催款」分頁的催款那一邊（對應獨立工具 auto-collect）。
  *
- * 拖入對帳 2.0 的「X月_已自動對帳.xlsx」，跨好幾期累計每位客人的欠款（含部分付款差額），
+ * 在對帳放入或存檔後自動帶入（或自己拖入）「X月_已自動對帳.xlsx」，跨好幾期累計每位客人的欠款（含部分付款差額），
  * 每位客人一張字卡：欠款、各種操作與一段 LINE 催款訊息（可下載總表 Excel）。只產生訊息，不會傳給客人。
  * 各月明細記在這台電腦的瀏覽器裡，之後每月只要丟新的一份就會自動接上。
  */
@@ -13,6 +13,7 @@ import {saveAs} from 'file-saver';
 import {icon} from '@/ui/icons';
 import {showToast} from '@/ui/toast';
 import type {TabDefinition} from '@/ui/tabs';
+import {type ImportOutcome, isCollectFile} from '@/domain/auto-collect/bank-handoff';
 import {
     type Choices,
     type CollectResult,
@@ -65,7 +66,13 @@ const custId = (c: {code: string; name: string}): string => `${c.code}|${c.name}
 const UNDO_SECONDS = 9;
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as Record<DebtGroup, string>;
 
-export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
+export interface AutoCollectPanel {
+    panel: HTMLElement;
+    /** 從對帳帶入（存檔後，或放入以前對過帳的檔）：跟手動放檔案同一個流程，只是不收合已展開的分組。 */
+    importFromBank: (files: File[]) => Promise<ImportOutcome>;
+}
+
+export function renderAutoCollectPanel(tab: TabDefinition): AutoCollectPanel {
     const panel = document.createElement('section');
     panel.className = 'tab-panel auto-collect';
     panel.dataset.tabId = tab.id;
@@ -75,7 +82,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
     <div class="card">
       <header class="card-header">
         <h1 class="card-title">自動催款</h1>
-        <p class="card-subtitle">把「對帳 2.0」做好的 <b>X月_已自動對帳.xlsx</b> 拖進來，自動算出每位客人跨好幾期累計的欠款（包含只付一部分的差額），產生可以貼到 LINE 的催款訊息。</p>
+        <p class="card-subtitle">在「對帳」放入或存出的 <b>X月_已自動對帳.xlsx</b> 都會自動帶進來，也可以自己放在這裡。這頁會算出每位客人跨好幾期累計的欠款（包含只付一部分的差額），產生可以貼到 LINE 的催款訊息。</p>
       </header>
       <div class="notice-banner">這裡<b>不會傳任何訊息給客人</b>，請自己按「複製」後貼到 LINE。</div>
 
@@ -84,7 +91,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
         <div class="dropzone" role="button" tabindex="0" data-role="drop">
           <span class="dropzone-icon">${icon('upload', 28)}</span>
           <div class="dropzone-title">把 X月_已自動對帳.xlsx 拖到這裡，或點一下選擇檔案</div>
-          <div class="dropzone-hint">第一次可以一次放好幾個月；之後每個月只要放新的那一份。同一個月放了好幾份、或這個月之前已經放過，會先請你選要用哪一份。</div>
+          <div class="dropzone-hint">在「對帳」放入或存出的已對帳檔會自動帶入，不用再放。其他月份可以一次放好幾個；同一個月有好幾份、或之前已經放過，會先請你選要用哪一份。</div>
           <input type="file" accept=".xlsx" multiple hidden data-role="file">
         </div>
         <div class="ac-report" data-role="report"></div>
@@ -216,11 +223,19 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
 
     const setReport = (html: string) => (reportHost.innerHTML = html);
 
-    const handleFiles = async (list: File[]) => {
-        const picked = list.filter((f) => /\.xlsx$/i.test(f.name) && !f.name.startsWith('~$'));
+    /** 一批一批處理：前一批還在讀或還在問要用哪一份時，下一批先排隊，免得互相蓋掉。 */
+    let importQueue: Promise<unknown> = Promise.resolve();
+    const handleFiles = (list: File[], fromBank = false): Promise<ImportOutcome> => {
+        const job = importQueue.then(() => importBatch(list, fromBank));
+        importQueue = job.catch(() => undefined);
+        return job;
+    };
+
+    const importBatch = async (list: File[], fromBank: boolean): Promise<ImportOutcome> => {
+        const picked = list.filter((f) => isCollectFile(f.name));
         if (!picked.length) {
-            showToast({variant: 'warning', message: '請選對帳 2.0 做好的 .xlsx 檔'});
-            return;
+            showToast({variant: 'warning', message: '請選對帳存出來的「X月_已自動對帳.xlsx」'});
+            return {status: 'failed', reason: '沒有可以讀的 .xlsx 檔'};
         }
         setReport('<div class="muted">讀取中…</div>');
         try {
@@ -228,27 +243,37 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
                 name: f.name, mtime: f.lastModified, data: await f.arrayBuffer(),
             })));
             let choices: Choices = {};
+            let asked = false;
             for (;;) {
-                const res = await importFiles(files, history, {choices});
+                const base = history;
+                const res = await importFiles(files, base, {choices});
+                if (history !== base) continue; // 讀檔期間記錄有變（例如剛登記收款）：用最新的重算
                 if (res.conflicts.length) {
                     setReport('<div class="muted">請在跳出的視窗選擇要用哪一份檔案…</div>');
-                    const answer = await askPick(res.conflicts);
+                    const answer = await askPick(res.conflicts, fromBank);
                     if (!answer) {
                         setReport('<ul class="ac-report-list"><li class="is-skipped">已取消，這次放的檔案都沒有匯入。</li></ul>');
-                        return;
+                        return {status: 'cancelled'};
                     }
+                    asked = true;
                     choices = {...choices, ...answer};
                     continue;
                 }
-                if (res.history !== history && !persist(res.history)) return;
+                if (res.history !== history && !persist(res.history)) {
+                    const reason = '存不進瀏覽器，儲存空間可能滿了';
+                    setReport(`<ul class="ac-report-list"><li class="is-error">匯入失敗：${reason}</li></ul>`);
+                    return {status: 'failed', reason};
+                }
                 renderReport(res.report);
-                resetFolds();
+                if (!fromBank) resetFolds();
                 render();
-                return;
+                return {status: 'done', report: res.report, asked};
             }
         } catch (err) {
             console.error(err);
-            setReport(`<ul class="ac-report-list"><li class="is-error">匯入失敗：${esc(err instanceof Error ? err.message : err)}</li></ul>`);
+            const reason = err instanceof Error ? err.message : String(err);
+            setReport(`<ul class="ac-report-list"><li class="is-error">匯入失敗：${esc(reason)}</li></ul>`);
+            return {status: 'failed', reason};
         }
     };
 
@@ -589,7 +614,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
                   <td>${when(m.file_mtime)}</td><td>${when(m.imported_at)}</td><td class="ac-num">${m.count}</td>
                   <td><button type="button" class="btn btn-secondary btn-xs" data-rm="${esc(m.key)}" data-label="${esc(m.label)}">移除</button></td></tr>`).join('')}
                 </tbody></table></div>`
-            : '<div class="ac-empty">還沒有資料。請把對帳 2.0 的「X月_已自動對帳.xlsx」放到上面。</div>';
+            : '<div class="ac-empty">還沒有資料。在「對帳」放入或存出「X月_已自動對帳.xlsx」會自動帶入，也可以直接放到上面。</div>';
 
         const warn = result.chase.filter((c) => c.notes.length).length;
         if (!warn) setOnlyNotes(false);
@@ -730,7 +755,7 @@ export function renderAutoCollectPanel(tab: TabDefinition): HTMLElement {
     };
 
     render();
-    return panel;
+    return {panel, importFromBank: (files) => handleFiles(files, true)};
 }
 
 // ---------- 對話框
@@ -974,7 +999,7 @@ function debtDialog(c: Debtor, history: History, editing?: ManualDebt): Promise<
 }
 
 /** 同月份有多份 → 讓使用者選；回傳 {月份: 選項} 或 null（取消）。 */
-function askPick(conflicts: MonthConflict[]): Promise<Choices | null> {
+function askPick(conflicts: MonthConflict[], fromBank: boolean): Promise<Choices | null> {
     const optionHtml = (c: MonthConflict, ci: number, o: ConflictOption, oi: number, single: boolean): string => {
         const title = o.kind === 'old'
             ? `${single ? '保留原本的：' : ''}<span class="ac-fn">${esc(o.name)}</span><span class="ac-tag is-old">之前記住的</span>`
@@ -1000,7 +1025,7 @@ function askPick(conflicts: MonthConflict[]): Promise<Choices | null> {
     const title = conflicts.some((c) => c.options.filter((o) => o.kind === 'new').length > 1)
         ? '同一個月有好幾份檔案，請選一份'
         : '這個月之前已經放過，要用哪一份？';
-    const {dialog, close} = openModal(title, body,
+    const {dialog, close} = openModal(fromBank ? `帶進催款：${title}` : title, body,
         `<button type="button" class="btn btn-secondary" data-act="cancel">取消（這次都不匯入）</button>
          <button type="button" class="btn btn-primary" data-act="ok" disabled>用我選的開始計算</button>`, 'ac-pick-modal');
     const picked: Choices = {};
